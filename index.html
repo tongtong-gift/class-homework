@@ -3,6 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- 禁止缓存旧版页面：避免 CDN/浏览器缓存导致「打开的还是旧版本」 -->
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>班级小组作业管理 · 智能互助版</title>
 <style>
 :root{
@@ -159,6 +163,8 @@ a{color:inherit}
 
 /* ===== 闪光 ===== */
 .show-card{background:linear-gradient(135deg,#fff7ed,#fff 60%);border:1px solid #fde68a;border-radius:14px;padding:16px;margin-bottom:18px}
+.show-photo{margin:10px 0;border-radius:10px;overflow:hidden;background:#fff;border:1px solid #fde68a}
+.show-photo img{display:block;width:100%;max-height:320px;object-fit:cover}
 .show-date{font-weight:700;margin-bottom:12px;display:flex;gap:8px;align-items:center;font-size:13px}
 .show-tag{background:linear-gradient(90deg,#f59e0b,#ef4444);color:#fff;font-size:11px;padding:2px 8px;border-radius:8px}
 .show-title{font-size:17px;font-weight:700;color:var(--orange);margin-bottom:6px}
@@ -292,6 +298,18 @@ body.readonly .sb-send{background:#0f766e}
   window.addEventListener('unhandledrejection',function(e){
     note('promise',e&&e.reason&&(e.reason.message||e.reason)||'未知','');
   });
+  /* HTTP 层资源加载失败：PerformanceObserver 能捕获 onerror 漏掉的 4xx/5xx 脚本/样式 */
+  try{
+    if(window.PerformanceObserver){
+      var po=new PerformanceObserver(function(list){
+        list.getEntries().forEach(function(en){
+          if(en.responseStatus>=400 && (en.initiatorType==='script'||en.initiatorType==='link'))
+            note('http-resource','HTTP '+en.responseStatus,en.name||'');
+        });
+      });
+      po.observe({type:'resource',buffered:true});
+    }
+  }catch(e){}
 })();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" onerror="window.__XLSX_FAIL=1"></script>
@@ -788,6 +806,7 @@ if(!CLOUD){ CLOUD={url:'https://xcohkutanasqytajdrri.supabase.co',anonKey:'sb_pu
   localStorage.setItem(CLOUD_KEY,JSON.stringify(CLOUD)); }
 const cloudOn = () => !!(CLOUD && CLOUD.url && CLOUD.anonKey);
 let syncTimer=null, syncState='local';
+let _pushRetry=0, _pushRetryTimer=null;   // 推送失败自动重试（乐观更新补偿）
 /* 修改版本号：每次本地写入递增，用来判断"离线/暂停期间本机是否更新过"。
    用时间戳而非简单计数，保证多设备之间大小可比（晚修改的rev更大）。 */
 let _rev = (()=>{ try{ return parseInt(localStorage.getItem(REV_KEY)||'0',10)||0; }catch(e){ return 0; } })();
@@ -807,13 +826,80 @@ function cloudHeaders(){
 /* 轻量请求缓存（借鉴秒哒降耗思路）：仅合并短时间内重复触发的云端拉取，
    写操作后立即失效，正常 30 秒轮询不受影响，多端实时性保持不变。 */
 let _lastPullAt=0, _pullCacheTTL=10000;
-function invalidatePullCache(){ _lastPullAt=0; }
+function invalidatePullCache(){ _lastPullAt=0; if(typeof _pullCacheClear==='function') _pullCacheClear(); }
 
 async function cloudFetch(path,opt){
   const res=await fetch(CLOUD.url+'/rest/v1/'+path,{...opt,headers:{...cloudHeaders(),...(opt&&opt.headers||{})}});
   if(!res.ok){ const t=await res.text(); throw new Error(res.status+' '+t.slice(0,160)); }
   const txt=await res.text(); return txt?JSON.parse(txt):null;
 }
+/* ===== 三级读取缓存（移植自秒哒源码降耗方案）=====
+   云端按「调用次数 + CPU」计费，而每次切页/轮询都会整包拉取。这里在统一入口做四件事：
+   1) 90 秒内的相同 GET 复用内存结果；2) 同时发出的相同 GET 合并为一次网络请求；
+   3) 小响应写入 sessionStorage，刷新页面后短时间可复用；4) 任何写操作立即让缓存失效。
+   切回标签页、点击含「刷新/同步/重新加载」的按钮都会清空缓存，保证看到最新数据。
+   注意：rev 版本防覆盖逻辑在 cache 之后照常执行，缓存旧快照也绝不会冲掉本机新数据。 */
+var _pullMem=Object.create(null), _pullInflight=Object.create(null);
+var _pullStats={memHit:0,sesHit:0,join:0,net:0,write:0,bust:0,calls:0};
+window.__cloudCacheStats=_pullStats;
+var PULL_TTL=90000, PULL_MAX_PERSIST=800000, PULL_SES='bdzy-pullcache-v1';
+
+function _pullCacheRead(key){
+  var now=Date.now(), r=_pullMem[key];
+  if(r && now-r.t<=PULL_TTL){ _pullStats.memHit++; return r.rows; }
+  try{
+    var raw=sessionStorage.getItem(PULL_SES);
+    if(raw){
+      var bag=JSON.parse(raw), e=bag[key];
+      if(e && now-e.t<=PULL_TTL){ _pullMem[key]=e; _pullStats.sesHit++; return e.rows; }
+    }
+  }catch(e){}
+  return null;
+}
+function _pullCacheWrite(key,rows){
+  var e={t:Date.now(),rows:rows};
+  _pullMem[key]=e;
+  try{
+    var bag={};
+    try{ bag=JSON.parse(sessionStorage.getItem(PULL_SES)||'{}'); }catch(e){}
+    var raw=JSON.stringify(rows);
+    if(raw.length<=PULL_MAX_PERSIST){ bag[key]=e; sessionStorage.setItem(PULL_SES,JSON.stringify(bag)); }
+  }catch(e){}
+}
+/* 手动清空：window.__clearCloudCache() 供调试/按钮调用 */
+function _pullCacheClear(){
+  _pullMem=Object.create(null);
+  _pullInflight=Object.create(null);
+  try{ sessionStorage.removeItem(PULL_SES); }catch(e){}
+  _pullStats.bust++;
+}
+window.__clearCloudCache=_pullCacheClear;
+
+/* 带缓存的云端整包读取，返回 rows 数组（失败则抛出） */
+function cloudFetchRows(){
+  var url=CLOUD.url+'/rest/v1/app_state?id=eq.1&select=payload';
+  _pullStats.calls++;
+  var hit=_pullCacheRead(url);
+  if(hit) return Promise.resolve(hit);
+  if(_pullInflight[url]){ _pullStats.join++; return _pullInflight[url]; }
+  var ctl=new AbortController();
+  var timer=setTimeout(function(){ ctl.abort(); },15000);
+  _pullInflight[url]=(async function(){
+    try{
+      var res=await fetch(url,{headers:cloudHeaders(),signal:ctl.signal});
+      if(!res.ok) throw new Error(res.status);
+      var rows=await res.json();
+      _pullStats.net++;
+      _pullCacheWrite(url,rows);
+      return rows;
+    }finally{
+      clearTimeout(timer);
+      delete _pullInflight[url];
+    }
+  })();
+  return _pullInflight[url];
+}
+
 let _pullBusy=false, _failCount=0, _pollTimer=null;
 /* 拉取云端快照（带并发锁 + 超时 + 失败退避，避免请求堆积拖垮页面） */
 async function cloudPull(silent){
@@ -821,13 +907,8 @@ async function cloudPull(silent){
   /* 10 秒内已有成功拉取则跳过：合并 visibilitychange 与轮询的重复触发（不影响 30 秒正常节奏） */
   if(_lastPullAt && Date.now()-_lastPullAt < _pullCacheTTL && typeof DB==='object') return;
   _pullBusy=true;
-  const ctl=new AbortController();
-  const timer=setTimeout(()=>ctl.abort(),15000);
   try{
-    const res=await fetch(CLOUD.url+'/rest/v1/app_state?id=eq.1&select=payload',
-      {headers:cloudHeaders(),signal:ctl.signal});
-    if(!res.ok) throw new Error(res.status);
-    const rows=await res.json();
+    const rows=await cloudFetchRows();
     _failCount=0;
     if(rows && rows.length && rows[0].payload){
       const p=rows[0].payload;
@@ -872,7 +953,7 @@ async function cloudPull(silent){
     syncState='error';
     if(!silent || _failCount<3) setSaveState('⚠ 云端连接失败（本机数据可用）',true);
     console.warn('[cloud] pull',e && e.name==='AbortError'?'超时':e);
-  }finally{ clearTimeout(timer); _pullBusy=false; }
+  }finally{ _pullBusy=false; }
 }
 /* 智能轮询：页面隐藏时暂停，失败时指数退避（最长 5 分钟），恢复后自动提速 */
 function startCloudPoll(){
@@ -884,7 +965,16 @@ function startCloudPoll(){
   },30000);
 }
 let _nextPullAt=0;
-document.addEventListener('visibilitychange',()=>{ if(!document.hidden && cloudOn()) cloudPull(true); });
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && cloudOn()){ invalidatePullCache(); cloudPull(true); } });
+/* 用户主动点「刷新/同步/重新加载」类按钮：先清缓存再拉取，确保拿到最新数据（移植自秒哒） */
+document.addEventListener('click',function(e){
+  var el=e.target&&e.target.closest?e.target.closest('button,[role="button"]'):null;
+  if(!el) return;
+  var t=(el.textContent||'').trim();
+  if(t.indexOf('刷新')>=0||t.indexOf('同步')>=0||t.indexOf('重新加载')>=0){
+    if(cloudOn()) invalidatePullCache();
+  }
+},true);
 /* 推送快照（防抖 800ms） */
 function cloudPush(){
   if(!cloudOn()) return;
@@ -894,8 +984,15 @@ function cloudPush(){
       await cloudFetch('app_state',{method:'POST',headers:{'Prefer':'resolution=merge-duplicates,return=minimal'},
         body:JSON.stringify([{id:1,payload:{DB,GROUP_DEF,STUDENTS,_rev:_rev},updated_at:new Date().toISOString()}])});
       syncState='cloud'; setSaveState('☁ 已同步到云端');
+      _pullStats.write++;
       invalidatePullCache();         // 写后立即失效拉取缓存，确保下次拉取拿到最新
-    }catch(e){ syncState='error'; setSaveState('⚠ 同步失败',true); console.warn('[cloud] push',e); }
+      _pushRetry=0;                  // 推送成功，清零失败重试计数
+    }catch(e){
+      syncState='error'; setSaveState('⚠ 同步失败（已自动重试）',true); console.warn('[cloud] push',e);
+      /* 乐观更新失败补偿：指数退避后自动重推，避免一次网络抖动导致云端落后 */
+      if(_pushRetry<5){ _pushRetry++; clearTimeout(_pushRetryTimer);
+        _pushRetryTimer=setTimeout(()=>{ if(cloudOn()) cloudPush(); },Math.min(60000,1000*Math.pow(2,_pushRetry))); }
+    }
   },800);
 }
 function setSaveState(text,err){
@@ -913,6 +1010,7 @@ function saveAll(){
 /* 云端配置弹窗 */
 function openCloud(){
   if(!isTeacher()){ requireTeacher(); return; }
+  setTimeout(refreshCloudStats,0);
   openModal(`<h3>☁ 云同步设置 <button class="x" onclick="closeModal()">✕</button></h3>
     <div class="muted" style="font-size:12px;line-height:1.8;margin-bottom:12px">
       填入 Supabase 项目的地址与 anon key 后，所有电脑打开同一网址即可共享同一份数据。<br>
@@ -940,6 +1038,11 @@ create policy "allow all" on app_state
       <button class="btn" style="margin-top:6px" onclick="restoreBackup()">♻ 从自动备份恢复</button>
       <input type="file" id="restore-file" accept=".json" style="display:none" onchange="doImportLocal(this)">
     </div>
+    <div style="background:#f8fafc;border:1px solid var(--bd);border-radius:8px;padding:10px;font-size:12px;color:var(--tx2);line-height:1.8;margin-bottom:12px">
+      <b>运行状态</b>（缓存命中可节省云端调用）：<span id="cloud-stats"></span><br>
+      <button class="btn" style="margin-top:6px" onclick="refreshCloudStats()">🔄 刷新状态</button>
+      <button class="btn" style="margin-top:6px" onclick="clearCacheManual()">🧹 清除缓存并取最新</button>
+    </div>
     <div class="modal-actions">
       <button class="btn" onclick="cloudReset()">恢复本机模式</button>
       <button class="btn" onclick="closeModal()">取消</button>
@@ -947,6 +1050,18 @@ create policy "allow all" on app_state
     </div>`);
 }
 function toggleSQL(){ const e=document.getElementById('cl-sql'); e.style.display=e.style.display==='none'?'block':'none'; }
+/* 运行状态诊断：展示缓存命中/网络请求次数，便于判断云同步是否在省流量地工作 */
+function refreshCloudStats(){
+  const el=document.getElementById('cloud-stats'); if(!el) return;
+  const s=window.__cloudCacheStats||{};
+  const total=(s.memHit||0)+(s.sesHit||0)+(s.net||0)+(s.join||0);
+  const saved=(s.memHit||0)+(s.sesHit||0)+(s.join||0);
+  el.innerHTML=`读取共 <b>${total}</b> 次 · 缓存省下 <b>${saved}</b> 次 · 实际联网 <b>${s.net||0}</b> 次 · 写入 <b>${s.write||0}</b> 次 · 当前连接：<b>${syncState==='cloud'?'云端':syncState==='error'?'异常':'本机'}</b>`;
+}
+function clearCacheManual(){
+  invalidatePullCache(); toast('缓存已清除，正在取最新数据'); refreshCloudStats();
+  if(cloudOn()) cloudPull(true);
+}
 /* 导出本机全部数据为 JSON 文件 */
 function exportLocalData(){
   const pack={_app:'bdzy',_at:new Date().toISOString(),DB:DB,GROUP_DEF:GROUP_DEF,STUDENTS:STUDENTS};
@@ -1480,6 +1595,36 @@ function exportReview(){
 /* =========================================================
    3. 闪光展示
    ========================================================= */
+/* 图片上传前压缩（移植自秒哒）：超 400KB 的 JPEG/PNG 等比缩放到最长边 1280px，
+   JPEG 0.82 重编码，通常从数 MB 压到 200~500KB，显著降低云端存储与流量消耗。
+   gif/webp/svg 不处理，小图原样返回。返回 dataURL 供整包存入云端。 */
+function compressImage(file,cb){
+  try{
+    if(!file || !/^image\//.test(file.type||'')) return cb(null,'不是图片文件');
+    if(/gif|webp|svg/i.test(file.type||'')) return cb(null,'动画/矢量图不压缩');
+    var fr=new FileReader();
+    fr.onerror=function(){ cb(null,'图片读取失败'); };
+    fr.onload=function(){
+      var url=fr.result, img=new Image();
+      img.onload=function(){
+        try{
+          var MAX=1280, w=img.naturalWidth, h=img.naturalHeight;
+          if(!w||!h) return cb(url);
+          if(file.size<=400*1024 && Math.max(w,h)<=MAX) return cb(url); // 小图直接用
+          var scale=Math.min(1,MAX/Math.max(w,h));
+          var cv=document.createElement('canvas');
+          cv.width=Math.max(1,Math.round(w*scale)); cv.height=Math.max(1,Math.round(h*scale));
+          var ctx=cv.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height);
+          ctx.drawImage(img,0,0,cv.width,cv.height);
+          cb(cv.toDataURL('image/jpeg',0.82));
+        }catch(e){ cb(url); }
+      };
+      img.onerror=function(){ cb(null,'图片解析失败'); };
+      img.src=url;
+    };
+    fr.readAsDataURL(file);
+  }catch(e){ cb(null,'图片处理失败'); }
+}
 function renderShine(){
   const gsel=document.getElementById('shine-group'), ssel=document.getElementById('shine-stu');
   const gv=gsel.value, sv=ssel.value;
@@ -1495,6 +1640,7 @@ function renderShine(){
           <a href="javascript:openShineModal(${x.id})" style="text-decoration:none">✏️ 编辑</a>
           <a href="javascript:delShine(${x.id})" style="text-decoration:none">🗑 删除</a></span></div>
       <div class="show-title">🏅 ${esc(x.title)}</div>
+      ${x.img?`<div class="show-photo"><img src="${x.img}" alt="${esc(x.title)}" loading="lazy"></div>`:''}
       <div class="show-meta">👥 ${x.students.length} 人 · 每人 +${x.points} 分 ${x.note?'· '+esc(x.note):''}</div>
       <div class="award-grid">${x.students.map(no=>{const s=byNo(no);return `<div class="award-cell"><div class="no">${no}</div><div class="nm">${s?esc(s.name):'-'}</div><div class="pt">👍 +${x.points}分</div></div>`}).join('')}</div>
       <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -1516,6 +1662,10 @@ function openShineModal(id){
     <div class="form-row"><label>标题</label><input class="input" id="sh-title" value="${esc(x.title)}" placeholder="如：了不起的演讲家"></div>
     <div class="form-row"><label>每人加分</label><input type="number" class="input" id="sh-points" value="${x.points}" min="0"></div>
     <div class="form-row"><label>说明（选填）</label><input class="input" id="sh-note" value="${esc(x.note||'')}"></div>
+    <div class="form-row"><label>配图（选填，自动压缩省流量）</label>
+      <input type="file" id="sh-img" accept="image/*" style="font-size:13px">
+      ${x.img?`<div style="margin-top:8px;display:flex;align-items:center;gap:10px"><img src="${x.img}" style="width:88px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--bd)"><label style="font-size:12px;color:var(--tx2);display:flex;gap:4px;align-items:center"><input type="checkbox" id="sh-img-del"> 移除现有图片</label></div>`:''}
+      <div id="sh-img-tip" class="muted" style="font-size:12px;margin-top:4px"></div></div>
     <div class="form-row"><label>选择学生（可多选）</label>
       <div style="max-height:180px;overflow:auto;border:1px solid var(--bd);border-radius:8px;padding:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:4px">
         ${STUDENTS.map(s=>`<label style="font-size:12px;display:flex;gap:4px;align-items:center"><input type="checkbox" class="sh-stu" value="${s.no}" ${sel.includes(s.no)?'checked':''}>${s.no}${esc(s.name)}</label>`).join('')}
@@ -1529,12 +1679,29 @@ function saveShine(id){
   if(!title) return toast('请输入标题',1);
   const students=[...document.querySelectorAll('.sh-stu:checked')].map(c=>+c.value);
   if(!students.length) return toast('请选择学生',1);
+  const old=(id?DB.shines.find(v=>v.id===id):null);
   const data={date:document.getElementById('sh-date').value||todayStr(),title,
     points:+document.getElementById('sh-points').value||0,
     note:document.getElementById('sh-note').value.trim(),students};
-  if(id){ Object.assign(DB.shines.find(v=>v.id===id),data); }
-  else{ DB.shines.unshift({id:++DB.shineSeq,likes:0,...data}); }
-  saveAll(); closeModal(); renderShine(); toast('已保存闪光展示');
+  const delBox=document.getElementById('sh-img-del');
+  const removeImg=delBox && delBox.checked;
+  const fileInput=document.getElementById('sh-img');
+  const file=fileInput && fileInput.files && fileInput.files[0];
+  const finish=(imgData)=>{
+    if(removeImg) data.img='';
+    else if(imgData) data.img=imgData;
+    else if(old && old.img) data.img=old.img;
+    if(id){ Object.assign(old,data); }
+    else{ DB.shines.unshift({id:++DB.shineSeq,likes:0,...data}); }
+    saveAll(); closeModal(); renderShine(); toast('已保存闪光展示');
+  };
+  if(file){
+    const tip=document.getElementById('sh-img-tip'); if(tip) tip.textContent='正在压缩图片…';
+    compressImage(file,(dataUrl,err)=>{
+      if(err){ toast('图片处理失败：'+err,1); return finish(null); }
+      finish(dataUrl);
+    });
+  }else finish(null);
 }
 
 /* =========================================================
