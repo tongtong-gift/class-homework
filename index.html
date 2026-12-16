@@ -669,7 +669,7 @@ function normalizeDB(d){
   ['msgs','shines','tasks'].forEach(k=>{ if(!Array.isArray(obj[k])) obj[k]=[]; });
   if(typeof obj.shineSeq!=='number') obj.shineSeq=10;
   if(typeof obj.msgSeq!=='number')   obj.msgSeq=10;
-  if(!Array.isArray(obj.mall)) obj.mall=base.mall;
+  if(!Array.isArray(obj.mall) || !obj.mall.length) obj.mall=base.mall;
   if(typeof obj.mallSeq!=='number') obj.mallSeq=10;
   return obj;
 }
@@ -713,6 +713,53 @@ function mergeDBLocal(cloud, local){
   });
   return out;
 }
+/* 反向安全合并：以本机为骨架，补入云端独有的数据，冲突项保留本机（本机较新时用）。
+   比 mergeDBLocal 多合并一层 records[date][task][no]，确保学生条目不丢。 */
+function mergeCloudIntoLocal(cloud, local){
+  const out=normalizeDB(local);
+  const c=normalizeDB(cloud);
+  /* 按日期字典：云端有而本机没有的日期整体补入 */
+  ['tasksByDate','records','review','reviewTasksByDate'].forEach(k=>{
+    const cc=c[k]||{}, ll=out[k]||{};
+    Object.keys(cc).forEach(d=>{
+      if(!(d in ll) || ll[d]==null || (typeof ll[d]==='object' && Object.keys(ll[d]).length===0)) ll[d]=cc[d];
+    });
+  });
+  /* 同日期同任务：补入云端独有的任务；任务下再补入云端独有的学生条目(no) */
+  ['records','review'].forEach(k=>{
+    const cc=c[k]||{}, ll=out[k]||{};
+    Object.keys(cc).forEach(d=>{
+      if(!ll[d]) return;
+      Object.keys(cc[d]||{}).forEach(t=>{
+        if(!(t in ll[d])){ ll[d][t]=cc[d][t]; return; }
+        const src=cc[d][t], dst=ll[d][t];
+        if(src && dst && typeof src==='object' && typeof dst==='object'){
+          Object.keys(src).forEach(no=>{ if(!(no in dst)) dst[no]=src[no]; });
+        }
+      });
+    });
+  });
+  /* 积分明细：按 d|v|why 签名补入云端独有条目 */
+  ['points','groupPoints'].forEach(k=>{
+    const cc=c[k]||{}, ll=out[k]||{};
+    Object.keys(cc).forEach(id=>{
+      const la=Array.isArray(ll[id])?ll[id]:[];
+      const seen=new Set(la.map(x=>(x.d||'')+'|'+(x.v||'')+'|'+(x.why||'')));
+      (Array.isArray(cc[id])?cc[id]:[]).forEach(x=>{
+        const sig=(x.d||'')+'|'+(x.v||'')+'|'+(x.why||'');
+        if(!seen.has(sig)){ la.push(x); seen.add(sig); }
+      });
+      ll[id]=la;
+    });
+  });
+  /* 留言/闪光/公告：按 id 补入云端独有 */
+  ['msgs','shines','notices'].forEach(k=>{
+    if(!Array.isArray(out[k])) return;
+    const ids=new Set(out[k].map(x=>x&&x.id));
+    (Array.isArray(c[k])?c[k]:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out[k].push(x); ids.add(x.id); } });
+  });
+  return out;
+}
 let DB = normalizeDB((()=>{ try{ return JSON.parse(localStorage.getItem(STORE_D)); }catch(e){ return null; } })());
 
 /* 旧数据迁移：全局 DB.tasks → 按日期 tasksByDate（仅迁到有登记记录的那天，或今天） */
@@ -734,12 +781,21 @@ let DB = normalizeDB((()=>{ try{ return JSON.parse(localStorage.getItem(STORE_D)
    —— 未配置时自动退回本机 localStorage，功能不受影响
    ========================================================= */
 const CLOUD_KEY='bdzy-cloud-cfg-v1';
+const REV_KEY='bdzy-rev-v1';
 let CLOUD = (()=>{ try{ return JSON.parse(localStorage.getItem(CLOUD_KEY))||null; }catch(e){ return null; } })();
 /* 默认云端配置（已内置，换电脑打开即自动启用） */
 if(!CLOUD){ CLOUD={url:'https://xcohkutanasqytajdrri.supabase.co',anonKey:'sb_publishable_lEpFPMlFExt4vqS9vWwM0w_IKbfbb1x'};
   localStorage.setItem(CLOUD_KEY,JSON.stringify(CLOUD)); }
 const cloudOn = () => !!(CLOUD && CLOUD.url && CLOUD.anonKey);
 let syncTimer=null, syncState='local';
+/* 修改版本号：每次本地写入递增，用来判断"离线/暂停期间本机是否更新过"。
+   用时间戳而非简单计数，保证多设备之间大小可比（晚修改的rev更大）。 */
+let _rev = (()=>{ try{ return parseInt(localStorage.getItem(REV_KEY)||'0',10)||0; }catch(e){ return 0; } })();
+function bumpRev(){
+  _rev = Math.max(Date.now(), _rev+1);
+  try{ localStorage.setItem(REV_KEY,String(_rev)); }catch(e){}
+  return _rev;
+}
 
 function saveCloudCfg(url,key){
   CLOUD={url:url.replace(/\/+$/,''),anonKey:key};
@@ -775,13 +831,24 @@ async function cloudPull(silent){
     _failCount=0;
     if(rows && rows.length && rows[0].payload){
       const p=rows[0].payload;
+      const cloudRev=(p && typeof p._rev==='number') ? p._rev : 0;
       if(p.DB){
-        /* 防丢数据：覆盖前先把当前本机快照留一份带时间戳的备份 */
+        /* 防丢数据：任何应用云端数据之前，先把当前本机快照留一份带时间戳的备份 */
         try{ const cur=localStorage.getItem(STORE_D);
           if(cur){ localStorage.setItem('bdzy-db-backup-v1',cur); localStorage.setItem('bdzy-db-backup-at',new Date().toISOString()); }
         }catch(e){}
-        /* 智能合并：云端旧快照不会冲掉本机独有日期的数据 */
-        DB=mergeDBLocal(normalizeDB(p.DB), DB);
+        if(cloudRev > _rev){
+          /* 云端版本更新（其它设备写入）：以云端为准，补入本机独有日期数据 */
+          DB=mergeDBLocal(normalizeDB(p.DB), DB);
+          _rev=cloudRev;
+          try{ localStorage.setItem(REV_KEY,String(_rev)); }catch(e){}
+        }else{
+          /* 本机版本更新或相同（云端曾暂停/连不上、本机继续用过）：
+             以本机为准，补入云端独有数据，绝不让旧快照冲掉本机新记录，
+             随后把合并后的最新结果推回云端。 */
+          DB=mergeCloudIntoLocal(p.DB, DB);
+          cloudPush();
+        }
       }
       if(!DB.tasksByDate) DB.tasksByDate={};
       Object.keys(DB.tasksByDate).forEach(k=>{ DB.tasksByDate[k]=(DB.tasksByDate[k]||[]).map(x=>typeof x==='string'?x:(x&&x.name)||String(x)); });
@@ -825,7 +892,7 @@ function cloudPush(){
   syncTimer=setTimeout(async()=>{
     try{
       await cloudFetch('app_state',{method:'POST',headers:{'Prefer':'resolution=merge-duplicates,return=minimal'},
-        body:JSON.stringify([{id:1,payload:{DB,GROUP_DEF,STUDENTS},updated_at:new Date().toISOString()}])});
+        body:JSON.stringify([{id:1,payload:{DB,GROUP_DEF,STUDENTS,_rev:_rev},updated_at:new Date().toISOString()}])});
       syncState='cloud'; setSaveState('☁ 已同步到云端');
       invalidatePullCache();         // 写后立即失效拉取缓存，确保下次拉取拿到最新
     }catch(e){ syncState='error'; setSaveState('⚠ 同步失败',true); console.warn('[cloud] push',e); }
@@ -836,6 +903,7 @@ function setSaveState(text,err){
   if(el){ el.textContent=text; el.style.background = err?'#7f1d1d':'#334155'; }
 }
 function saveAll(){
+  bumpRev();   /* 标记本机有新写入：重连时据此判断本机较新，禁止旧云端快照覆盖 */
   localStorage.setItem(STORE_D, JSON.stringify(DB));
   localStorage.setItem(STORE_G, JSON.stringify(GROUP_DEF));
   localStorage.setItem(STORE_S, JSON.stringify(STUDENTS));
