@@ -246,6 +246,10 @@ a{color:inherit}
 #gp-type-sub.active,#pt-type-sub.active{background:#dc2626}
 /* 闪光展示：横向滚动日期条 */
 .date-strip-wrap{display:flex;align-items:center;gap:8px;margin:0 0 8px}
+.date-pick{flex:0 0 auto;border:1px solid var(--bd);background:#fff;border-radius:10px;padding:7px 10px;font-size:13px;color:var(--tx);font-family:inherit;outline:none;height:36px;cursor:pointer}
+.date-pick:hover{border-color:#93c5fd}
+.date-pick:focus{border-color:var(--blue);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.date-pick::-webkit-calendar-picker-indicator{cursor:pointer;opacity:.72}
 .date-seg-all,.date-seg-refresh{flex:0 0 auto;border:1px solid var(--bd);background:#fff;border-radius:9px;padding:7px 12px;font-size:13px;cursor:pointer;color:var(--tx2);font-weight:600;white-space:nowrap}
 .date-seg-all.active{background:var(--blue);border-color:var(--blue);color:#fff}
 .date-seg-refresh:hover{background:#f1f5f9}
@@ -503,6 +507,7 @@ body.readonly .sb-send{background:#0f766e}
     <select class="input" id="shine-stu"></select>
   </div>
   <div class="date-strip-wrap" id="shine-date-bar">
+    <input type="date" class="date-pick" id="shine-pick-date" onchange="shinePickerChange()" title="选择日期查看闪光展示" aria-label="选择日期查看闪光展示">
     <button class="date-seg-all" id="shine-all-btn" onclick="shineDateAll()">▦ 全部动态</button>
     <div class="date-scroll" id="shine-date-scroll">
       <div class="date-strip" id="shine-date-strip"></div>
@@ -1945,6 +1950,7 @@ function compressImage(file,cb){
 }
 /* 闪光展示：按日期翻看。shineViewDate='' 表示全部日期 */
 let shineViewDate='';
+let shineDateFree=false; // 通过日期选择器查看尚无记录的日期时，保留该日期筛选
 function shineDateList(){
   const set={}; DB.shines.forEach(x=>{ if(x.date) set[x.date]=1; });
   return Object.keys(set).sort((a,b)=>b.localeCompare(a)); // 最新在前
@@ -1954,6 +1960,7 @@ function shineDateStep(dir){
   if(!dates.length) return;
   const dsel=document.getElementById('shine-date');
   let cur=dsel?dsel.value:shineViewDate;
+  shineDateFree=false;
   if(!cur){ // 当前是全部日期：往前(-1)取最早，往后(+1)取最新
     shineViewDate = dir<0 ? dates[dates.length-1] : dates[0];
   }else{
@@ -1965,10 +1972,18 @@ function shineDateStep(dir){
   }
   renderShine();
 }
-function shineDateAll(){ shineViewDate=''; renderShine(); }
-function shineDateOnChange(){ const dsel=document.getElementById('shine-date'); shineViewDate=dsel?dsel.value:''; renderShine(); }
+function shineDateAll(){ shineViewDate=''; shineDateFree=false; renderShine(); }
+function shineDateOnChange(){ const dsel=document.getElementById('shine-date'); shineViewDate=dsel?dsel.value:''; shineDateFree=false; renderShine(); }
 /* 点击横向滚动日期标签 */
-function shinePickDate(d){ shineViewDate=d; renderShine(); }
+function shinePickDate(d){ shineViewDate=d; shineDateFree=!!d&&shineDateList().indexOf(d)<0; renderShine(); }
+/* 日期选择器：可直接选择任意日期（含暂无记录的日期）；清空则恢复全部 */
+function shinePickerChange(){
+  const el=document.getElementById('shine-pick-date');
+  const v=el?el.value:'';
+  shineViewDate=v||'';
+  shineDateFree=!!v&&shineDateList().indexOf(v)<0;
+  renderShine();
+}
 function renderShine(){
   const gsel=document.getElementById('shine-group'), ssel=document.getElementById('shine-stu');
   const dsel=document.getElementById('shine-date');
@@ -1977,9 +1992,11 @@ function renderShine(){
   ssel.innerHTML='<option value="">全部学生</option>'+STUDENTS.map(s=>`<option value="${s.no}" ${String(s.no)===sv?'selected':''}>${s.no} ${esc(s.name)}</option>`).join('');
   // 日期列表：有记录的各日期（最新在前）
   const dates=shineDateList();
-  if(shineViewDate && dates.indexOf(shineViewDate)<0) shineViewDate=''; // 该日期已被删空
-  // 隐藏 select 同步（兼容原有逻辑）
+  if(shineViewDate && dates.indexOf(shineViewDate)<0 && !shineDateFree) shineViewDate=''; // 该日期已被删空
+  // 隐藏 select 与日期选择器同步
   if(dsel) dsel.innerHTML='<option value="">全部日期</option>'+dates.map(d=>`<option value="${d}" ${d===shineViewDate?'selected':''}>${d}</option>`).join('');
+  const dpick=document.getElementById('shine-pick-date');
+  if(dpick && dpick.value!==shineViewDate) dpick.value=shineViewDate;
   // 横向滚动日期条
   const strip=document.getElementById('shine-date-strip');
   if(strip){
@@ -2028,7 +2045,9 @@ function renderShine(){
         <button class="btn" onclick="likeShine(${x.id})">👍 点赞 ${x.likes}</button>
         <span class="muted" style="font-size:12px">${x.students.map(n=>byNo(n)?byNo(n).name:n).join('、')}</span>
       </div>
-    </div>`).join('') : '<div class="card empty-tip">暂无闪光记录，点击右上角「＋ 发布闪光展示」开始表扬学生 ✨</div>';
+    </div>`).join('') : (shineViewDate
+      ? `<div class="card empty-tip">📅 ${esc(shineViewDate)} 暂无闪光记录，可选择其他日期或点击「全部动态」查看 ✨</div>`
+      : '<div class="card empty-tip">暂无闪光记录，点击右上角「＋ 发布闪光展示」开始表扬学生 ✨</div>');
 }
 function likeShine(id){  if(!requireTeacher()) return;
  const x=DB.shines.find(v=>v.id===id); if(x){ x.likes++; saveAll(); renderShine(); } }
