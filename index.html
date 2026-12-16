@@ -34,6 +34,14 @@ a{color:inherit}
 /* 榜单切换按钮 */
 .bm-tab{background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:6px 16px;font-size:13px;cursor:pointer;color:#475569}
 .bm-tab.active{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600}
+/* 积分统计日期区间选择 */
+.score-range{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;border:1px solid var(--bd);border-radius:12px;padding:10px 14px;margin:0 0 14px}
+.score-range .sr-label{font-weight:700;font-size:13px;color:var(--tx);white-space:nowrap}
+.score-range input[type=date]{border:1px solid var(--bd);border-radius:8px;padding:7px 10px;font-size:13px;font-family:inherit;color:var(--tx);background:#fff;outline:none}
+.score-range input[type=date]:focus{border-color:var(--blue);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.score-range .sr-to{color:var(--tx2);font-size:13px}
+.score-range .sr-tip{margin-left:auto;font-size:12px;color:var(--tx2)}
+@media(max-width:640px){.score-range .sr-tip{margin-left:0;width:100%}}
 /* 积分商城 */
 .mall-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
 .mall-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px}
@@ -557,6 +565,15 @@ body.readonly .sb-send{background:#0f766e}
       <button class="btn btn-blue" data-write onclick="openYhdsImport()">⬆ 导入班级优化大师</button>
       <button class="btn" onclick="resetAll()">♻ 清空所有登记</button>
     </div>
+  </div>
+
+  <div class="score-range" id="score-range">
+    <span class="sr-label">📅 统计日期</span>
+    <input type="date" id="score-from" onchange="onScoreRangeChange()" title="开始日期" aria-label="开始日期">
+    <span class="sr-to">至</span>
+    <input type="date" id="score-to" onchange="onScoreRangeChange()" title="结束日期" aria-label="结束日期">
+    <button class="btn" type="button" onclick="setBoard('all')">全部日期</button>
+    <span class="sr-tip" id="score-range-tip"></span>
   </div>
 
   <div style="display:flex;align-items:center;gap:8px;margin:14px 0 12px;flex-wrap:wrap">
@@ -1218,13 +1235,20 @@ function cloudReset(){
   setSaveState('✔ 已保存到本机'); toast('已恢复本机模式');
 }
 
-/* ---------- 积分计算 ---------- */
+/* ---------- 积分计算 ----------
+   日期过滤统一支持区间：since/until 为空表示该端不限；两者都传即 [since, until] 闭区间 */
+function inPointRange(d,since,until){
+  const s=d||'';
+  if(since && s<since) return false;
+  if(until && s>until) return false;
+  return true;
+}
 function manualPoints(no){ return (DB.points[no]||[]).reduce((a,b)=>a+b.v,0); }
-function manualPointsSince(no,since){ return (DB.points[no]||[]).filter(p=>!since||p.d>=since).reduce((a,b)=>a+b.v,0); }
-/* 作业登记里的五种状态分值：已交+1 未交-1 未完成-2 已订正+1 请假0（since='YYYY-MM-DD' 时只统计该日期及以后） */
-function recordPoints(no,since){
+function manualPointsSince(no,since,until){ return (DB.points[no]||[]).filter(p=>inPointRange(p.d,since,until)).reduce((a,b)=>a+b.v,0); }
+/* 作业登记里的五种状态分值：已交+1 未交-1 未完成-2 已订正+1 请假0（since/until 限定日期区间） */
+function recordPoints(no,since,until){
   let p=0;
-  Object.keys(DB.records).filter(d=>!since||d>=since).forEach(d=>Object.values(DB.records[d]).forEach(t=>{
+  Object.keys(DB.records).filter(d=>inPointRange(d,since,until)).forEach(d=>Object.values(DB.records[d]).forEach(t=>{
     const v=t[no]; if(!v) return;
     if(v==='done') p+=1;
     else if(v==='fixed') p+=1;
@@ -1239,9 +1263,9 @@ function recordPoints(no,since){
   return p;
 }
 /* 复盘页分值：订正（需订正0/已订正+1/A+自定义）+ 背诵（待过关0/已过关+2/未过关-1/需流畅+1） */
-function reviewPoints(no,since){
+function reviewPoints(no,since,until){
   let p=0;
-  Object.keys(DB.review).filter(d=>!since||d>=since).forEach(d=>Object.values(DB.review[d]).forEach(t=>{
+  Object.keys(DB.review).filter(d=>inPointRange(d,since,until)).forEach(d=>Object.values(DB.review[d]).forEach(t=>{
     const v=t[no];
     if(v==='fixed') p+=1;
     else if(v==='passed') p+=2;
@@ -1251,14 +1275,14 @@ function reviewPoints(no,since){
   }));
   return p;
 }
-function statusPoints(no,since){ return recordPoints(no,since)+reviewPoints(no,since); }
-function stuPoints(no,since){ return statusPoints(no,since)+manualPointsSince(no,since); }
-function groupScore(gname,since){
-  const manual=(DB.groupPoints[gname]||[]).filter(p=>!since||p.d>=since).reduce((a,b)=>a+b.v,0);
-  const memSum=STUDENTS.filter(s=>s.group===gname).reduce((a,s)=>a+stuPoints(s.no,since),0);
+function statusPoints(no,since,until){ return recordPoints(no,since,until)+reviewPoints(no,since,until); }
+function stuPoints(no,since,until){ return statusPoints(no,since,until)+manualPointsSince(no,since,until); }
+function groupScore(gname,since,until){
+  const manual=(DB.groupPoints[gname]||[]).filter(p=>inPointRange(p.d,since,until)).reduce((a,b)=>a+b.v,0);
+  const memSum=STUDENTS.filter(s=>s.group===gname).reduce((a,s)=>a+stuPoints(s.no,since,until),0);
   return {manual,memSum,total:manual+Math.round(memSum*0.5)};
 }
-const totalOf = no => { const s=byNo(no); return +(stuPoints(no)+groupScore(s.group).total*0.5).toFixed(1); };
+const totalOf = (no,since,until) => { const s=byNo(no); return +(stuPoints(no,since,until)+groupScore(s.group,since,until).total*0.5).toFixed(1); };
 
 /* ---------- 全组完成奖励：订正/背诵通关全员+1 ---------- */
 const BONUS_TAG='grpBonus'; // 奖励明细的标记，便于撤销
@@ -2066,27 +2090,67 @@ function saveShine(id){
    ========================================================= */
 let sortMode='total';
 function sortBy(m){ sortMode=m; renderStats(); }
-/* 榜单时间段：day=今天 / week=本周一 / month=本月1日 / all=全部 */
+/* 榜单时间段：day=今天 / week=本周一 / month=本月1日 / all=全部 / custom=自定义起止日期 */
 let boardMode='all';
-const BM_LABEL={day:'今日',week:'本周',month:'本月',all:''};
-function sinceOf(mode){
-  if(mode==='day') return todayStr();
+let scoreFrom='', scoreTo='';   // 统计区间（含首尾），空串表示该端不限
+const BM_LABEL={day:'今日',week:'本周',month:'本月',all:'',custom:''};
+const fmtDate=d=>d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());
+function rangeOfBoard(mode){
+  const t=todayStr();
+  if(mode==='day') return {from:t,to:t};
   if(mode==='week'){
-    const t=new Date(); const wd=(t.getDay()+6)%7; t.setDate(t.getDate()-wd);
-    return t.toISOString().slice(0,10);
+    const t2=new Date(); const wd=(t2.getDay()+6)%7; t2.setDate(t2.getDate()-wd);
+    return {from:fmtDate(t2),to:t};
   }
-  if(mode==='month') return todayStr().slice(0,8)+'01';
-  return '';
+  if(mode==='month') return {from:t.slice(0,8)+'01',to:t};
+  return {from:'',to:''};
 }
-function setBoard(m){ boardMode=m; document.querySelectorAll('.bm-tab').forEach(b=>b.classList.toggle('active',b.dataset.bm===m)); renderStats(); }
+function setBoard(m){
+  boardMode=m;
+  if(m!=='custom'){ const r=rangeOfBoard(m); scoreFrom=r.from; scoreTo=r.to; }
+  document.querySelectorAll('.bm-tab').forEach(b=>b.classList.toggle('active',b.dataset.bm===m));
+  renderStats();
+}
+function onScoreRangeChange(){
+  let f=(document.getElementById('score-from')||{}).value||'';
+  let t=(document.getElementById('score-to')||{}).value||'';
+  if(f&&t&&f>t){ toast('开始日期不能晚于结束日期，已自动对调',1); const x=f; f=t; t=x; }
+  if(!f&&!t){ setBoard('all'); return; }
+  scoreFrom=f; scoreTo=t; boardMode='custom';
+  document.querySelectorAll('.bm-tab').forEach(b=>b.classList.remove('active'));
+  renderStats();
+}
+function scoreRangeLabel(){
+  if(boardMode==='custom'){
+    if(scoreFrom&&scoreTo) return scoreFrom+' 至 '+scoreTo;
+    if(scoreFrom) return scoreFrom+' 起';
+    return '截至 '+scoreTo;
+  }
+  return BM_LABEL[boardMode]||'';
+}
 function renderStats(){
   initQuickAward();
-  const since=sinceOf(boardMode), lbl=BM_LABEL[boardMode];
+  const lbl=scoreRangeLabel();
+  // 日期选择框与状态同步
+  const fi=document.getElementById('score-from'), ti=document.getElementById('score-to'), tip=document.getElementById('score-range-tip');
+  if(fi && fi.value!==scoreFrom) fi.value=scoreFrom;
+  if(ti && ti.value!==scoreTo) ti.value=scoreTo;
+  if(tip){
+    tip.textContent = (scoreFrom||scoreTo)
+      ? '当前统计：'+(scoreFrom||'最早')+' 至 '+(scoreTo||'最新')+' · 排行榜与导出同步生效'
+      : '当前统计：全部日期 · 可在上方选择起止日期，排行榜与导出同步生效';
+  }
   const rt=document.getElementById('rank-title'), stt=document.getElementById('stu-title');
-  if(rt) rt.textContent = lbl?('🏔 '+lbl+'各小组积分排行榜'):'🏔 各小组积分排行榜';
-  if(stt) stt.textContent = lbl?('👑 全班个人'+lbl+'积分榜'):'👑 全班个人积分总榜';
+  if(rt){
+    if(boardMode==='custom') rt.textContent='🏔 '+lbl+' 各小组积分排行榜';
+    else rt.textContent = lbl?('🏔 '+lbl+'各小组积分排行榜'):'🏔 各小组积分排行榜';
+  }
+  if(stt){
+    if(boardMode==='custom') stt.textContent='👑 全班个人积分榜（'+lbl+'）';
+    else stt.textContent = lbl?('👑 全班个人'+lbl+'积分榜'):'👑 全班个人积分总榜';
+  }
 
-  const gs=groupsNow().map(g=>({...g,...groupScore(g.name,since)})).sort((a,b)=>b.total-a.total);
+  const gs=groupsNow().map(g=>({...g,...groupScore(g.name,scoreFrom,scoreTo)})).sort((a,b)=>b.total-a.total);
   document.getElementById('rank-grid').innerHTML=gs.map((g,i)=>`
     <div class="rank-card">
       <div class="rank-head"><span class="rk">#${i+1}</span>${esc(g.name)}<span class="pt">${g.total>0?'+':''}${g.total} 分</span></div>
@@ -2095,7 +2159,7 @@ function renderStats(){
     </div>`).join('');
 
   const rows=STUDENTS.map(s=>{
-    const p=stuPoints(s.no,since), g=groupScore(s.group,since).total;
+    const p=stuPoints(s.no,scoreFrom,scoreTo), g=groupScore(s.group,scoreFrom,scoreTo).total;
     return {s,p,g,t:+(p+g*0.5).toFixed(1)};
   });
   if(sortMode==='no') rows.sort((a,b)=>a.s.no-b.s.no);
@@ -2259,8 +2323,9 @@ function doQuickAward(){
   }
 }
 function showDetail(no){
-  const s=byNo(no), st=statusPoints(no), mn=manualPoints(no), g=groupScore(s.group), list=[];
-  Object.keys(DB.records).forEach(d=>Object.keys(DB.records[d]).forEach(t=>{
+  const s=byNo(no), st=statusPoints(no,scoreFrom,scoreTo), mn=manualPointsSince(no,scoreFrom,scoreTo), g=groupScore(s.group,scoreFrom,scoreTo), list=[];
+  const inR=d=>inPointRange(d,scoreFrom,scoreTo);
+  Object.keys(DB.records).filter(inR).forEach(d=>Object.keys(DB.records[d]).forEach(t=>{
     const v=DB.records[d][t][no];
     if(v==='done') list.push({d,t,why:'作业已完成',v:1});
     if(v==='miss') list.push({d,t,why:'作业未交',v:-1});
@@ -2269,7 +2334,7 @@ function showDetail(no){
     if(v==='fluency') list.push({d,t,why:'背诵需流畅',v:1});
     if(v==='failed') list.push({d,t,why:'背诵未过关',v:-1});
   }));
-  Object.keys(DB.review).forEach(d=>Object.keys(DB.review[d]).forEach(t=>{
+  Object.keys(DB.review).filter(inR).forEach(d=>Object.keys(DB.review[d]).forEach(t=>{
     const v=DB.review[d][t][no];
     if(v==='fixed') list.push({d,t,why:'订正完成',v:1});
     else if(v==='passed') list.push({d,t,why:'背诵已过关',v:2});
@@ -2277,18 +2342,21 @@ function showDetail(no){
     else if(v==='failed') list.push({d,t,why:'背诵未过关',v:-1});
     else if(v&&typeof v==='object') list.push({d,t,why:'订正 A+',v:+v.aplus||0});
   }));
-  (DB.points[no]||[]).forEach(p=>list.push({d:p.d,t:'手动调整',why:p.why,v:p.v}));
+  (DB.points[no]||[]).filter(p=>inPointRange(p.d,scoreFrom,scoreTo)).forEach(p=>list.push({d:p.d,t:'手动调整',why:p.why,v:p.v}));
   list.sort((a,b)=>b.d.localeCompare(a.d));
+  const rangeTxt=(scoreFrom||scoreTo)?((scoreFrom||'最早')+' 至 '+(scoreTo||'最新')):'全部日期';
+  const total=totalOf(no,scoreFrom,scoreTo);
   openModal(`<h3>${esc(s.name)} 积分明细 <button class="x" onclick="closeModal()">✕</button></h3>
     <div style="background:#f8fafc;border-radius:10px;padding:12px;font-size:13px;line-height:1.9;margin-bottom:12px">
+      <span style="color:var(--tx2)">统计区间：</span><b>📅 ${esc(rangeTxt)}</b><br>
       作业/订正得分：<b>${st>0?'+':''}${st}</b>　手动调整：<b>${mn>0?'+':''}${mn}</b><br>
-      个人积分合计：<b>${stuPoints(no)}</b><br>
+      个人积分合计：<b>${stuPoints(no,scoreFrom,scoreTo)}</b><br>
       「${esc(s.group)}」小组得分：<b>${g.total}</b><br>
-      个人总分 = ${stuPoints(no)} + ${g.total} × 50% = <b style="color:var(--blue)">${totalOf(no)}</b>
+      个人总分 = ${stuPoints(no,scoreFrom,scoreTo)} + ${g.total} × 50% = <b style="color:var(--blue)">${total}</b>
     </div>
     ${list.length?`<table class="data"><thead><tr><th>日期</th><th>项目</th><th>说明</th><th>分</th></tr></thead>
       <tbody>${list.map(x=>`<tr><td>${x.d}</td><td>${esc(x.t)}</td><td>${esc(x.why)}</td><td class="${x.v>0?'pos':x.v<0?'neg':''}">${x.v>0?'+':''}${x.v}</td></tr>`).join('')}</tbody></table>`
-      :'<div class="empty-tip">暂无积分记录</div>'}
+      :'<div class="empty-tip">该日期区间内暂无积分记录</div>'}
     <div class="modal-actions"><button class="btn" onclick="closeModal()">关闭</button></div>`);
 }
 /* =========================================================
@@ -2415,9 +2483,12 @@ function download(csv,name){
 }
 function exportRank(){
   let csv='\uFEFF排名,学号,姓名,小组,个人积分,小组得分,个人总分\n';
-  const rows=STUDENTS.map(s=>({s,p:stuPoints(s.no),g:groupScore(s.group).total,t:totalOf(s.no)})).sort((a,b)=>b.t-a.t);
+  const rows=STUDENTS.map(s=>({s,p:stuPoints(s.no,scoreFrom,scoreTo),g:groupScore(s.group,scoreFrom,scoreTo).total,t:totalOf(s.no,scoreFrom,scoreTo)})).sort((a,b)=>b.t-a.t);
   rows.forEach((r,i)=>csv+=`${i+1},${r.s.no},${r.s.name},${r.s.group},${r.p},${r.g},${r.t}\n`);
-  download(csv,'积分排行榜_'+todayStr()+'.csv');
+  const suffix=(scoreFrom||scoreTo)
+    ? (scoreFrom||'最早')+'至'+(scoreTo||'最新')
+    : todayStr();
+  download(csv,'积分排行榜_'+suffix+'.csv');
 }
 
 /* =========================================================
