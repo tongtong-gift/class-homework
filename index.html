@@ -236,6 +236,21 @@ a{color:inherit}
 .pt-seg-btn{border:0;background:#fff;padding:8px 18px;font-size:13px;cursor:pointer;color:var(--tx2);font-weight:600}
 .pt-seg-btn.active{background:var(--blue);color:#fff}
 #gp-type-sub.active,#pt-type-sub.active{background:#dc2626}
+/* 闪光展示：横向滚动日期条 */
+.date-strip-wrap{display:flex;align-items:center;gap:8px;margin:0 0 8px}
+.date-seg-all,.date-seg-refresh{flex:0 0 auto;border:1px solid var(--bd);background:#fff;border-radius:9px;padding:7px 12px;font-size:13px;cursor:pointer;color:var(--tx2);font-weight:600;white-space:nowrap}
+.date-seg-all.active{background:var(--blue);border-color:var(--blue);color:#fff}
+.date-seg-refresh:hover{background:#f1f5f9}
+.date-scroll{flex:1 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;border:1px solid var(--bd);border-radius:9px;background:#fff;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+.date-scroll::-webkit-scrollbar{height:5px}
+.date-scroll::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:3px}
+.date-strip{display:flex;gap:6px;padding:5px 7px;width:max-content}
+.date-chip{flex:0 0 auto;border:1px solid transparent;background:#f1f5f9;border-radius:7px;padding:6px 11px;font-size:13px;cursor:pointer;color:var(--tx2);white-space:nowrap;line-height:1.2;font-weight:500}
+.date-chip:hover{background:#e2e8f0}
+.date-chip.active{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
+.date-chip .dc-n{display:block;font-size:10px;opacity:.75;font-weight:400}
+.date-chip.active .dc-n{opacity:.9}
+@media(max-width:640px){.date-strip-wrap{flex-wrap:wrap}.date-scroll{order:3;flex:1 1 100%}}
 .rank-head{display:flex;align-items:center;gap:8px;font-weight:600}
 .rank-head .rk{background:#f3f4f6;border-radius:6px;font-size:12px;padding:1px 8px}
 .rank-head .pt{margin-left:auto;color:var(--blue);font-size:13px}
@@ -479,14 +494,15 @@ body.readonly .sb-send{background:#0f766e}
     <select class="input" id="shine-group"></select>
     <select class="input" id="shine-stu"></select>
   </div>
-  <div class="toolbar" id="shine-date-bar">
-    <span style="font-size:13px;color:var(--tx2);font-weight:600">📅 按日期翻看</span>
-    <button class="mini-btn" onclick="shineDateStep(-1)" title="查看更早一天">◀ 更早</button>
-    <select class="input" id="shine-date" onchange="shineDateOnChange()" style="min-width:150px"></select>
-    <button class="mini-btn" onclick="shineDateStep(1)" title="查看更新一天">更新 ▶</button>
-    <button class="mini-btn" onclick="shineDateAll()">全部日期</button>
-    <span class="muted" id="shine-date-info" style="font-size:12px"></span>
+  <div class="date-strip-wrap" id="shine-date-bar">
+    <button class="date-seg-all" id="shine-all-btn" onclick="shineDateAll()">▦ 全部动态</button>
+    <div class="date-scroll" id="shine-date-scroll">
+      <div class="date-strip" id="shine-date-strip"></div>
+    </div>
+    <button class="date-seg-refresh" onclick="renderShine()" title="刷新">🔄 刷新</button>
+    <select class="input" id="shine-date" onchange="shineDateOnChange()" style="display:none"></select>
   </div>
+  <div class="muted" id="shine-date-info" style="font-size:12px;margin:-2px 0 8px"></div>
   <div id="shine-list"></div>
 </section>
 
@@ -1911,25 +1927,47 @@ function shineDateStep(dir){
 }
 function shineDateAll(){ shineViewDate=''; renderShine(); }
 function shineDateOnChange(){ const dsel=document.getElementById('shine-date'); shineViewDate=dsel?dsel.value:''; renderShine(); }
+/* 点击横向滚动日期标签 */
+function shinePickDate(d){ shineViewDate=d; renderShine(); }
 function renderShine(){
   const gsel=document.getElementById('shine-group'), ssel=document.getElementById('shine-stu');
   const dsel=document.getElementById('shine-date');
   const gv=gsel.value, sv=ssel.value;
   gsel.innerHTML='<option value="">全部小组</option>'+GROUP_DEF.map(g=>`<option value="${escA(g[0])}" ${g[0]===gv?'selected':''}>${esc(g[0])}</option>`).join('');
   ssel.innerHTML='<option value="">全部学生</option>'+STUDENTS.map(s=>`<option value="${s.no}" ${String(s.no)===sv?'selected':''}>${s.no} ${esc(s.name)}</option>`).join('');
-  // 日期下拉：全部日期 + 有记录的各日期（最新在前）
+  // 日期列表：有记录的各日期（最新在前）
   const dates=shineDateList();
   if(shineViewDate && dates.indexOf(shineViewDate)<0) shineViewDate=''; // 该日期已被删空
-  // 下拉选项：保留当前选中（以 shineViewDate 为准）
+  // 隐藏 select 同步（兼容原有逻辑）
   if(dsel) dsel.innerHTML='<option value="">全部日期</option>'+dates.map(d=>`<option value="${d}" ${d===shineViewDate?'selected':''}>${d}</option>`).join('');
+  // 横向滚动日期条
+  const strip=document.getElementById('shine-date-strip');
+  if(strip){
+    const cnt=d=>DB.shines.filter(x=>x.date===d).length;
+    strip.innerHTML=dates.map(d=>{
+      const parts=d.split('-');
+      const label=parts.length===3?(parts[1]+'/'+parts[2]):d;
+      return `<button type="button" class="date-chip ${d===shineViewDate?'active':''}" data-d="${escA(d)}" onclick="shinePickDate('${escA(d)}')">${esc(label)}<span class="dc-n">${cnt(d)} 条</span></button>`;
+    }).join('');
+    //「全部动态」按钮高亮
+    const allBtn=document.getElementById('shine-all-btn');
+    if(allBtn) allBtn.classList.toggle('active',!shineViewDate);
+    // 把选中的日期滚动到可见区
+    if(shineViewDate){
+      const act=strip.querySelector('.date-chip.active');
+      if(act&&act.scrollIntoView) act.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'});
+    }else{
+      const sc=document.getElementById('shine-date-scroll'); if(sc) sc.scrollLeft=0;
+    }
+  }
   // 日期条说明
   const info=document.getElementById('shine-date-info');
   if(info){
     if(shineViewDate){
       const dayCount=DB.shines.filter(x=>x.date===shineViewDate).length;
-      info.textContent='正在看 '+shineViewDate+'（'+dayCount+' 条）· 共 '+dates.length+' 个日期';
+      info.textContent='▦ 正在看 '+shineViewDate+'（'+dayCount+' 条）· 共 '+dates.length+' 个日期 · 左右滚动可切换';
     }else{
-      info.textContent='共 '+dates.length+' 个日期 · '+DB.shines.length+' 条记录';
+      info.textContent='▦ 全部动态 · 共 '+dates.length+' 个日期 · '+DB.shines.length+' 条记录 · 左右滚动日期切换';
     }
   }
   let list=[...DB.shines].sort((a,b)=>b.date.localeCompare(a.date));
