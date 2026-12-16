@@ -479,6 +479,14 @@ body.readonly .sb-send{background:#0f766e}
     <select class="input" id="shine-group"></select>
     <select class="input" id="shine-stu"></select>
   </div>
+  <div class="toolbar" id="shine-date-bar">
+    <span style="font-size:13px;color:var(--tx2);font-weight:600">📅 按日期翻看</span>
+    <button class="mini-btn" onclick="shineDateStep(-1)" title="查看更早一天">◀ 更早</button>
+    <select class="input" id="shine-date" onchange="shineDateOnChange()" style="min-width:150px"></select>
+    <button class="mini-btn" onclick="shineDateStep(1)" title="查看更新一天">更新 ▶</button>
+    <button class="mini-btn" onclick="shineDateAll()">全部日期</button>
+    <span class="muted" id="shine-date-info" style="font-size:12px"></span>
+  </div>
   <div id="shine-list"></div>
 </section>
 
@@ -1879,12 +1887,53 @@ function compressImage(file,cb){
     fr.readAsDataURL(file);
   }catch(e){ cb(null,'图片处理失败'); }
 }
+/* 闪光展示：按日期翻看。shineViewDate='' 表示全部日期 */
+let shineViewDate='';
+function shineDateList(){
+  const set={}; DB.shines.forEach(x=>{ if(x.date) set[x.date]=1; });
+  return Object.keys(set).sort((a,b)=>b.localeCompare(a)); // 最新在前
+}
+function shineDateStep(dir){
+  const dates=shineDateList();
+  if(!dates.length) return;
+  const dsel=document.getElementById('shine-date');
+  let cur=dsel?dsel.value:shineViewDate;
+  if(!cur){ // 当前是全部日期：往前(-1)取最早，往后(+1)取最新
+    shineViewDate = dir<0 ? dates[dates.length-1] : dates[0];
+  }else{
+    let i=dates.indexOf(cur);
+    // dates 最新→最早：dir<0(更早)=索引+1，dir>0(更新)=索引-1
+    i += (dir<0 ? 1 : -1);
+    if(i<0||i>=dates.length) return; // 到边界不翻
+    shineViewDate=dates[i];
+  }
+  renderShine();
+}
+function shineDateAll(){ shineViewDate=''; renderShine(); }
+function shineDateOnChange(){ const dsel=document.getElementById('shine-date'); shineViewDate=dsel?dsel.value:''; renderShine(); }
 function renderShine(){
   const gsel=document.getElementById('shine-group'), ssel=document.getElementById('shine-stu');
+  const dsel=document.getElementById('shine-date');
   const gv=gsel.value, sv=ssel.value;
   gsel.innerHTML='<option value="">全部小组</option>'+GROUP_DEF.map(g=>`<option value="${escA(g[0])}" ${g[0]===gv?'selected':''}>${esc(g[0])}</option>`).join('');
   ssel.innerHTML='<option value="">全部学生</option>'+STUDENTS.map(s=>`<option value="${s.no}" ${String(s.no)===sv?'selected':''}>${s.no} ${esc(s.name)}</option>`).join('');
+  // 日期下拉：全部日期 + 有记录的各日期（最新在前）
+  const dates=shineDateList();
+  if(shineViewDate && dates.indexOf(shineViewDate)<0) shineViewDate=''; // 该日期已被删空
+  // 下拉选项：保留当前选中（以 shineViewDate 为准）
+  if(dsel) dsel.innerHTML='<option value="">全部日期</option>'+dates.map(d=>`<option value="${d}" ${d===shineViewDate?'selected':''}>${d}</option>`).join('');
+  // 日期条说明
+  const info=document.getElementById('shine-date-info');
+  if(info){
+    if(shineViewDate){
+      const dayCount=DB.shines.filter(x=>x.date===shineViewDate).length;
+      info.textContent='正在看 '+shineViewDate+'（'+dayCount+' 条）· 共 '+dates.length+' 个日期';
+    }else{
+      info.textContent='共 '+dates.length+' 个日期 · '+DB.shines.length+' 条记录';
+    }
+  }
   let list=[...DB.shines].sort((a,b)=>b.date.localeCompare(a.date));
+  if(shineViewDate) list=list.filter(x=>x.date===shineViewDate);
   if(gsel.value) list=list.map(x=>({...x,students:x.students.filter(n=>byNo(n)&&byNo(n).group===gsel.value)})).filter(x=>x.students.length);
   if(ssel.value) list=list.filter(x=>x.students.includes(+ssel.value));
   document.getElementById('shine-list').innerHTML = list.length ? list.map(x=>`
