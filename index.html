@@ -339,6 +339,68 @@ tr.rank-top td{background:#fffdf5}
 .ann-item .a-t{font-weight:600;margin-bottom:6px}
 .ann-item .a-m{font-size:12px;color:var(--tx2);margin-top:8px}
 
+/* ===== 语文学科 · 星曜章 ===== */
+.wm-post{background:linear-gradient(180deg,#fffdf5,#fff);border:1px solid #fde68a;border-left:4px solid #f59e0b;border-radius:10px;padding:13px 13px 12px;margin-bottom:12px;box-shadow:0 4px 14px rgba(245,158,11,.08)}
+.wm-post-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:5px}
+.wm-badge{background:#be123c;color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;letter-spacing:.5px}
+.wm-post-title{font-weight:800;font-size:14px;color:#1f2937;line-height:1.5}
+.wm-post-time{font-size:11px;color:var(--tx2);margin-bottom:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.wm-manual-tag{background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:4px;padding:0 5px;font-size:10px}
+.wm-hello{background:#fffbeb;border:1px dashed #fcd34d;border-radius:8px;padding:8px 10px;font-size:13px;color:#78350f;line-height:1.7;margin-bottom:10px}
+.wm-medal{border:1px solid #e5e7eb;border-radius:9px;padding:9px 10px;margin-bottom:8px;background:#fff}
+.wm-medal-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:13px;line-height:1.6;margin-bottom:4px}
+.wm-medal-head .wm-ico{font-size:15px}
+.wm-medal-head b{font-size:13px}
+.wm-count{font-size:11px;color:var(--tx2);font-weight:400;margin-left:auto;white-space:nowrap}
+.wm-medal ol{list-style:none;margin:0;padding:0}
+.wm-medal li{font-size:13px;line-height:1.86;color:#1f2937;padding-left:4px;border-bottom:1px dashed #f1f5f9}
+.wm-medal li:last-child{border-bottom:none}
+.wm-medal li .wm-meta{color:#64748b;font-size:11px}
+.wm-medal .wm-none{font-size:12px;color:var(--tx2);padding:3px 4px}
+.wm-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+.wm-actions .btn{padding:5px 10px;font-size:12px}
+.wm-edit-link{margin-left:6px;color:var(--blue);font-size:11px;text-decoration:none;cursor:pointer}
+
+/* 星曜章手动调整弹窗 */
+.modal-box.medal-modal{width:780px;max-width:95vw}
+.md-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 10px}
+.md-tab{border:1px solid var(--bd);background:#fff;border-radius:8px;padding:7px 10px;font-size:12px;display:flex;align-items:center;gap:5px;color:#475569}
+.md-tab.active{border-color:var(--blue);background:var(--blue-l);color:var(--blue);font-weight:700}
+.md-tab .md-tab-n{font-size:11px;opacity:.8}
+.md-tab.full{border-color:#fca5a5}
+.md-note{background:#f8fafc;border:1px solid var(--bd);border-radius:9px;padding:9px 11px;font-size:12px;color:#475569;line-height:1.7;margin-bottom:10px}
+.md-note b{color:#1f2937}
+.md-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.md-tools .input{padding:7px 10px;font-size:12px}
+.md-tools .md-cnt{margin-left:auto;font-size:12px;color:var(--tx2)}
+.md-tools .md-cnt b{color:var(--blue);font-size:14px}
+.md-tools .md-cnt.over b{color:var(--red)}
+.md-list{border:1px solid var(--bd);border-radius:9px;max-height:44vh;overflow-y:auto;background:#fff}
+.md-row{display:flex;align-items:center;gap:9px;padding:8px 11px;border-bottom:1px solid #f1f5f9;cursor:pointer;font-size:13px;line-height:1.5}
+.md-row:last-child{border-bottom:none}
+.md-row:hover{background:#f8fafc}
+.md-row.sel{background:#eff6ff}
+.md-row .md-check{width:18px;height:18px;border:1.5px solid #cbd5e1;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:#fff;flex:0 0 18px;background:#fff}
+.md-row.sel .md-check{background:var(--blue);border-color:var(--blue)}
+.md-row .md-no{color:var(--tx2);font-size:12px;min-width:24px}
+.md-row .md-name{font-weight:600;min-width:62px}
+.md-row .md-grp{color:var(--tx2);font-size:11px;min-width:52px}
+.md-row .md-score{margin-left:auto;font-weight:700;color:var(--blue);white-space:nowrap}
+.md-row .md-score.zero{color:#94a3b8;font-weight:500}
+.md-row .md-flags{display:flex;gap:4px;flex-wrap:wrap;margin-left:4px}
+.md-flag{font-size:10px;border-radius:4px;padding:1px 5px;background:#f1f5f9;color:#64748b;white-space:nowrap}
+.md-flag.auto{background:#dcfce7;color:#166534}
+.md-flag.other{background:#ede9fe;color:#5b21b6}
+.md-empty{padding:26px;text-align:center;color:var(--tx2);font-size:13px}
+.md-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.md-actions .md-right{margin-left:auto;display:flex;gap:8px}
+@media(max-width:640px){
+  .md-row{flex-wrap:wrap;gap:4px 8px;padding:9px 10px}
+  .md-row .md-score{margin-left:auto}
+  .md-row .md-flags{width:100%;padding-left:27px}
+  .modal-box.medal-modal{padding:16px}
+}
+
 body.readonly .stu-chip{cursor:not-allowed}
 body.readonly .stu-chip:hover{border-color:var(--bd);transform:none}
 body.readonly .g-mem{cursor:default}
@@ -567,6 +629,7 @@ body.readonly .sb-send{background:#0f766e}
     <div class="toolbar" style="margin:0 0 0 auto">
       <button class="btn" onclick="renderStats()">🔄 刷新</button>
       <button class="btn" onclick="exportRank()">📤 导出排行榜</button>
+      <button class="btn" data-write onclick="openMedalAdjust()">🏅 星曜章名单</button>
       <button class="btn btn-blue" data-write onclick="openYhdsImport()">⬆ 导入班级优化大师</button>
       <button class="btn" onclick="resetAll()">♻ 清空所有登记</button>
     </div>
@@ -693,7 +756,7 @@ body.readonly .sb-send{background:#0f766e}
   </div>
   <div class="sb-body" id="sb-notice" style="display:none">
     <div class="sb-sec-t">📣 教师公告栏</div>
-    <p class="sb-p">面向全班家长的公开通知，发布后同步显示在「作业登记」与「家长查看端」顶部公告区。</p>
+    <p class="sb-p">面向全班家长的公开通知，发布后同步显示在「作业登记」与「家长查看端」顶部公告区。顶部「星曜章」名单按语文学科每周积分自动更新（每周一 00:00），教师可在「积分统计 → 星曜章名单」或公告栏内手动调整。</p>
     <div id="ann-list"></div>
     <button class="btn btn-blue" style="width:100%;justify-content:center" onclick="publishNotice()">＋ 发布新公告</button>
   </div>
@@ -783,6 +846,7 @@ function defaultDB(){
     points:{},      // points[no] = [{d,v,why}]
     groupPoints:{}, // groupPoints[group] = [{d,v,why}]
     groupBonus:{},  // groupBonus['date|task|group'] = true（全组完成奖励已发放标记）
+    weekMedals:{},  // weekMedals['周一日期'] = {key,from,to,manual:{月/火/日/水/土:[学号]},manualAt}（星曜章手动调整）
     notices:[{id:1,text:"【欢迎使用教师反馈版面】这里会实时发布班级语文学习动态：作业完成情况、背诵进度、书写表现与阶段小结，请家长常来看看。",author:"班主任",date:todayStr()}],
     msgs:[],
     comments:{},    // comments[no] = [{d,text,author}]
@@ -808,7 +872,7 @@ function normalizeDB(d){
   const base = defaultDB();
   if(!d || typeof d!=='object') return base;
   const obj = Object.assign({}, base, d);
-  ['tasksByDate','records','review','points','groupPoints','comments','reviewTasksByDate','taskType','groupBonus'].forEach(k=>{
+  ['tasksByDate','records','review','points','groupPoints','comments','reviewTasksByDate','taskType','groupBonus','weekMedals'].forEach(k=>{
     if(!obj[k] || typeof obj[k]!=='object' || Array.isArray(obj[k])) obj[k]={};
   });
   if(!Array.isArray(obj.notices) || !obj.notices.length) obj.notices=base.notices;
@@ -857,6 +921,19 @@ function mergeDBLocal(cloud, local){
     const ids=new Set(out[k].map(x=>x&&x.id));
     (Array.isArray(local[k])?local[k]:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out[k].push(x); ids.add(x.id); } });
   });
+  /* 星曜章手动调整：按同一周一键保留 manualAt 较新的一份，避免旧快照冲掉手动名单 */
+  out.weekMedals=mergeWeekMedalMaps(out.weekMedals, local.weekMedals);
+  return out;
+}
+/* 星曜章手动名单合并：同一周取 manualAt 较新的记录 */
+function mergeWeekMedalMaps(base, other){
+  const out=Object.assign({}, base||{});
+  Object.keys(other||{}).forEach(k=>{
+    const o=other[k]; if(!o||typeof o!=='object') return;
+    const c=out[k];
+    if(!c){ out[k]=o; return; }
+    if((o.manualAt||0) > (c.manualAt||0)) out[k]=o;
+  });
   return out;
 }
 /* 反向安全合并：以本机为骨架，补入云端独有的数据，冲突项保留本机（本机较新时用）。
@@ -904,6 +981,8 @@ function mergeCloudIntoLocal(cloud, local){
     const ids=new Set(out[k].map(x=>x&&x.id));
     (Array.isArray(c[k])?c[k]:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out[k].push(x); ids.add(x.id); } });
   });
+  /* 星曜章手动调整：同一周键取 manualAt 较新的记录（云端较新时采用云端） */
+  out.weekMedals=mergeWeekMedalMaps(out.weekMedals, c.weekMedals);
   return out;
 }
 const _LOCAL_DB_RAW = (()=>{ try{ return localStorage.getItem(STORE_D); }catch(e){ return null; } })();
@@ -1369,10 +1448,11 @@ function toast(msg,isErr){
   t._t=setTimeout(()=>t.className='toast',2200);
 }
 function openModal(html){
-  const m=document.getElementById('modal'); document.getElementById('modal-box').innerHTML=html; m.classList.add('open');
+  const box=document.getElementById('modal-box'); box.className='modal-box';
+  const m=document.getElementById('modal'); box.innerHTML=html; m.classList.add('open');
   const f=document.querySelector('#modal-box input,#modal-box textarea'); if(f)setTimeout(()=>f.focus(),50);
 }
-function closeModal(){ document.getElementById('modal').classList.remove('open'); }
+function closeModal(){ document.getElementById('modal').classList.remove('open'); const b=document.getElementById('modal-box'); if(b) b.className='modal-box'; }
 document.getElementById('modal').addEventListener('click',e=>{ if(e.target.id==='modal') closeModal(); });
 
 /* 作业状态（含背诵作业专用三态：已过关/未过关/需流畅） */
@@ -3344,6 +3424,326 @@ function sendMessage(){
   toast(plus?'留言已发布，家校互动 +1 分 ✅':'留言已发布 ✅');
 }
 
+/* =========================================================
+   语文学科 · 星曜章（每周一 00:00 按上周积分自动更新，可手动调整）
+   - 月曜·博学：专注听讲 / 识字能手 / 阅读先锋 + 作业登记加减分（上限 25 人）
+   - 火曜·尚美：作业优秀 / 书法才艺（上限 10 人）
+   - 日曜·明德：坐姿端正 / 品行礼仪（上限 10 人）
+   - 水曜·创新：积极思考 / 创新比赛（上限 10 人）
+   - 土曜·力行：小组协作（上限 5 人）
+   ========================================================= */
+const MEDAL_DEFS=[
+  {k:'moon', name:'月曜', full:'月曜·博学', emoji:'🌙', quota:25, withRecord:true,
+   reasons:['专注听讲','识字能手','阅读先锋'],
+   desc:'专注听讲、识字能手、阅读先锋 + 作业登记加减分'},
+  {k:'fire', name:'火曜', full:'火曜·尚美', emoji:'🔥', quota:10, withRecord:false,
+   reasons:['作业优秀','书法才艺'], desc:'作业优秀、书法才艺'},
+  {k:'sun', name:'日曜', full:'日曜·明德', emoji:'☀️', quota:10, withRecord:false,
+   reasons:['坐姿端正','品行礼仪'], desc:'坐姿端正、品行礼仪'},
+  {k:'water', name:'水曜', full:'水曜·创新', emoji:'💧', quota:10, withRecord:false,
+   reasons:['积极思考','创新比赛'], desc:'积极思考、创新比赛'},
+  {k:'earth', name:'土曜', full:'土曜·力行', emoji:'⛰️', quota:5, withRecord:false,
+   reasons:['小组协作'], desc:'小组协作'}
+];
+const MEDAL_BY_KEY={}; MEDAL_DEFS.forEach(d=>MEDAL_BY_KEY[d.k]=d);
+let _medalDraft=null, _medalDraftAuto=null, _medalDraftScores=null, _medalDraftKey='moon', _medalSearch='', _medalDraftWeekKey='';
+let _weekMedalTimer=null, _medalWeekSeen='';
+
+function ymdToDate(s){
+  const p=String(s||'').split('-').map(Number);
+  return new Date(p[0]||1970,(p[1]||1)-1,p[2]||1);
+}
+/* 当前应展示的授章周：以本周一为授章日期，统计上一周一至上周日 */
+function medalWeekInfo(now){
+  const d=now ? new Date(now) : new Date();
+  const base=new Date(d.getFullYear(),d.getMonth(),d.getDate());
+  const wd=(base.getDay()+6)%7;   // 周一=0
+  const mon=new Date(base.getFullYear(),base.getMonth(),base.getDate()-wd);
+  const from=new Date(mon.getFullYear(),mon.getMonth(),mon.getDate()-7);
+  const to=new Date(mon.getFullYear(),mon.getMonth(),mon.getDate()-1);
+  return {key:fmtDate(mon), from:fmtDate(from), to:fmtDate(to)};
+}
+/* 取手动加减分的事由（去掉开头的🌟等符号与后面的备注） */
+function medalPointReason(p){
+  if(!p || p.tag || p.src) return '';   // 闪光/留言/全组奖励/优化大师导入不计入曜章维度
+  let s=String(p.why||'').replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/,'').trim();
+  const i=s.indexOf(' · ');
+  if(i>=0) s=s.slice(0,i).trim();
+  return s;
+}
+function medalKeyOfReason(reason){
+  if(!reason) return '';
+  for(let i=0;i<MEDAL_DEFS.length;i++){
+    const def=MEDAL_DEFS[i];
+    if(def.reasons.some(kw=>reason===kw || reason.indexOf(kw)===0)) return def.k;
+  }
+  return '';
+}
+/* 计算一周内每位学生在五个维度的得分（作业登记只统计 DB.records；手动加减按事由归类） */
+function medalScoresForWeek(from,to){
+  const map={};
+  STUDENTS.forEach(s=>{
+    const row={};
+    MEDAL_DEFS.forEach(def=>{ row[def.k]=0; });
+    row.moon=recordPoints(s.no,from,to);
+    map[s.no]=row;
+  });
+  Object.keys(DB.points||{}).forEach(k=>{
+    const no=+k, row=map[no]; if(!row) return;
+    (DB.points[k]||[]).forEach(p=>{
+      if(!p || !inPointRange(p.d,from,to)) return;
+      const mk=medalKeyOfReason(medalPointReason(p));
+      if(mk) row[mk]+=(+p.v||0);
+    });
+  });
+  return map;
+}
+function sortMedalNos(nos,scores,key){
+  return (nos||[]).slice().sort((a,b)=>{
+    const va=scores&&scores[a]?scores[a][key]:0, vb=scores&&scores[b]?scores[b][key]:0;
+    return (vb-va)||(a-b);
+  });
+}
+/* 自动评选：各维度正分从高到低取前 N 名；同分按学号升序 */
+function calcMedalAuto(from,to,scores){
+  scores=scores||medalScoresForWeek(from,to);
+  const out={};
+  MEDAL_DEFS.forEach(def=>{
+    out[def.k]=STUDENTS.map(s=>({no:s.no,v:scores[s.no]?scores[s.no][def.k]:0}))
+      .filter(x=>x.v>0)
+      .sort((a,b)=>(b.v-a.v)||(a.no-b.no))
+      .slice(0,def.quota)
+      .map(x=>x.no);
+  });
+  return out;
+}
+/* 本周完整状态：自动名单 + 已保存的手动调整（手动优先） */
+function getMedalWeekState(now){
+  const info=medalWeekInfo(now);
+  const rec=(DB.weekMedals&&DB.weekMedals[info.key])||null;
+  const scores=medalScoresForWeek(info.from,info.to);
+  const auto=calcMedalAuto(info.from,info.to,scores);
+  const winners={}, manualFlags={};
+  MEDAL_DEFS.forEach(def=>{
+    const has=!!(rec && rec.manual && Object.prototype.hasOwnProperty.call(rec.manual,def.k) && Array.isArray(rec.manual[def.k]));
+    if(has){
+      const seen={}; const arr=[];
+      rec.manual[def.k].forEach(no=>{
+        const n=+no;
+        if(byNo(n)&&!seen[n]){ seen[n]=1; arr.push(n); }
+      });
+      winners[def.k]=sortMedalNos(arr,scores,def.k);
+      manualFlags[def.k]=true;
+    }else{
+      winners[def.k]=auto[def.k].slice();
+      manualFlags[def.k]=false;
+    }
+  });
+  return {info,key:info.key,from:info.from,to:info.to,rec,scores,auto,winners,manualFlags};
+}
+function medalMd(ymd){
+  const p=String(ymd||'').split('-');
+  return p.length===3 ? (+p[1])+'月'+(+p[2])+'日' : String(ymd||'');
+}
+function weekMedalBulletinHTML(now){
+  const st=getMedalWeekState(now);
+  const anyManual=MEDAL_DEFS.some(def=>st.manualFlags[def.k]);
+  const cards=MEDAL_DEFS.map(def=>{
+    const arr=st.winners[def.k]||[];
+    const rows=arr.map((no,i)=>{
+      const s=byNo(no);
+      const v=st.scores[no]?st.scores[no][def.k]:0;
+      return `<li><b>${i+1}.</b> ${esc(s?s.name:no+'号')}<span class="wm-meta">（学号${no}，${def.name}维度${v}分）</span></li>`;
+    }).join('');
+    return `<div class="wm-medal" data-medal="${def.k}">
+      <div class="wm-medal-head"><span class="wm-ico">${def.emoji}</span><b>【${def.full}（上限${def.quota}枚）】</b>
+        ${st.manualFlags[def.k]?'<span class="wm-manual-tag">已手动调整</span>':''}
+        ${isTeacher()?`<button type="button" class="wm-edit-link" style="background:none;border:none;padding:0" onclick="openMedalAdjust('${def.k}')">调整</button>`:''}
+        <span class="wm-count">${arr.length}/${def.quota} 人</span>
+      </div>
+      ${rows?`<ol>${rows}</ol>`:'<div class="wm-none">本周暂无符合积分条件的同学</div>'}
+    </div>`;
+  }).join('');
+  return `<div class="wm-post" id="week-medal-post">
+    <div class="wm-post-head"><span class="wm-badge">星曜章 · 语文</span><span class="wm-post-title">${st.key} 上周星曜授章名单</span></div>
+    <div class="wm-post-time"><span>🗓 每周一 00:00 自动更新</span><span>· 统计 ${st.from} 至 ${st.to}</span>${anyManual?'<span class="wm-manual-tag">含手动调整</span>':''}</div>
+    <div class="wm-hello">🌙 🔥 ☀️ 💧 ⛰️ 上周星曜授章名单（${medalMd(st.from)}—${medalMd(st.to)}）来啦！</div>
+    ${cards}
+    <div class="wm-actions">
+      ${isTeacher()?'<button class="btn btn-blue" onclick="openMedalAdjust()">⚙ 手动调整名单</button>':''}
+      <button class="btn" onclick="renderAnnouncements()">🔄 刷新名单</button>
+    </div>
+  </div>`;
+}
+
+/* ---------- 手动调整弹窗 ---------- */
+function openMedalAdjust(key,now){
+  if(!requireTeacher()) return;
+  const st=getMedalWeekState(now);
+  _medalDraft={}; _medalDraftAuto={}; _medalDraftScores=st.scores;
+  MEDAL_DEFS.forEach(def=>{
+    _medalDraft[def.k]=(st.winners[def.k]||[]).slice();
+    _medalDraftAuto[def.k]=(st.auto[def.k]||[]).slice();
+  });
+  _medalDraftKey=(key && MEDAL_BY_KEY[key]) ? key : 'moon';
+  _medalDraftWeekKey=st.key;
+  _medalSearch='';
+  openModal(`<h3>⚙ 手动调整星曜章名单 <button class="x" onclick="closeModal()">✕</button></h3>
+    <div class="md-note">统计周期：<b>${st.from} 至 ${st.to}</b>（每周一 00:00 自动更新）。点击学生即可选中或取消，每个曜章<b>不超过上限人数</b>；可取消高分同学改选其他同学，方便把奖章均匀发放给更多孩子。保存后立即更新「教师公告栏」。</div>
+    <div class="md-tabs" id="md-tabs"></div>
+    <div id="md-panel"></div>
+    <div class="md-actions">
+      <button class="btn" onclick="restoreMedalAuto()">↩ 当前曜章恢复自动</button>
+      <button class="btn" onclick="restoreAllMedalsAuto()">↩ 全部恢复自动</button>
+      <span class="md-right"><button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn btn-blue" onclick="saveMedalAdjust()">✓ 保存名单</button></span>
+    </div>`);
+  const box=document.getElementById('modal-box'); if(box) box.classList.add('medal-modal');
+  renderMedalEditor();
+}
+function renderMedalEditor(){
+  const tabs=document.getElementById('md-tabs'); if(!tabs || !_medalDraft) return;
+  tabs.innerHTML=MEDAL_DEFS.map(def=>{
+    const n=(_medalDraft[def.k]||[]).length;
+    return `<button type="button" class="md-tab ${def.k===_medalDraftKey?'active':''} ${n>=def.quota?'full':''}" onclick="medalDraftTab('${def.k}')">${def.emoji} ${def.name} <span class="md-tab-n">${n}/${def.quota}</span></button>`;
+  }).join('');
+  const def=MEDAL_BY_KEY[_medalDraftKey]||MEDAL_DEFS[0];
+  const panel=document.getElementById('md-panel'); if(!panel) return;
+  panel.innerHTML=`
+    <div class="md-note" style="margin-bottom:8px">${def.emoji} <b>${def.full}</b>（上限 ${def.quota} 枚）· 统计来源：<b>${esc(def.desc)}</b></div>
+    <div class="md-tools">
+      <input class="input" id="md-search" placeholder="🔍 搜索姓名或学号…" value="${esc(_medalSearch)}" oninput="onMedalSearch(this.value)">
+      <span class="md-cnt" id="md-cnt"></span>
+    </div>
+    <div class="md-list" id="md-list"></div>`;
+  renderMedalRows();
+}
+function medalDraftTab(k){
+  if(!MEDAL_BY_KEY[k] || !_medalDraft) return;
+  _medalDraftKey=k; _medalSearch='';
+  renderMedalEditor();
+}
+function onMedalSearch(v){ _medalSearch=String(v||''); renderMedalRows(); }
+function renderMedalRows(keepScroll){
+  const def=MEDAL_BY_KEY[_medalDraftKey]; const list=document.getElementById('md-list');
+  if(!def || !list || !_medalDraft) return;
+  const st=list.scrollTop;
+  const arr=_medalDraft[def.k]||[];
+  const selSet=new Set(arr);
+  const autoSet=new Set(_medalDraftAuto[def.k]||[]);
+  const q=_medalSearch.trim().toLowerCase();
+  const rows=STUDENTS.slice().sort((a,b)=>{
+    const va=_medalDraftScores[a.no]?_medalDraftScores[a.no][def.k]:0;
+    const vb=_medalDraftScores[b.no]?_medalDraftScores[b.no][def.k]:0;
+    return (vb-va)||(a.no-b.no);
+  }).filter(s=>!q || String(s.no).indexOf(q)>=0 || s.name.toLowerCase().indexOf(q)>=0);
+  list.innerHTML=rows.length?rows.map(s=>{
+    const sel=selSet.has(s.no);
+    const v=_medalDraftScores[s.no]?_medalDraftScores[s.no][def.k]:0;
+    const autoIn=autoSet.has(s.no);
+    const others=MEDAL_DEFS.filter(d=>d.k!==def.k && (_medalDraft[d.k]||[]).indexOf(s.no)>=0);
+    return `<div class="md-row ${sel?'sel':''}" data-no="${s.no}" onclick="toggleMedalStudent('${def.k}',${s.no})">
+      <span class="md-check">${sel?'✓':''}</span>
+      <span class="md-no">${s.no}号</span>
+      <span class="md-name">${esc(s.name)}</span>
+      <span class="md-grp">${esc(s.group)}</span>
+      <span class="md-score ${v>0?'':'zero'}">${def.name}维度 ${v} 分</span>
+      <span class="md-flags">${autoIn?'<span class="md-flag auto">自动入选</span>':''}${others.map(d=>`<span class="md-flag other">${d.emoji}${d.name}</span>`).join('')}</span>
+    </div>`;
+  }).join(''):'<div class="md-empty">没有匹配的学生</div>';
+  if(keepScroll) list.scrollTop=st;
+  updateMedalEditorCounts();
+}
+function updateMedalEditorCounts(){
+  const def=MEDAL_BY_KEY[_medalDraftKey]; if(!def || !_medalDraft) return;
+  const n=(_medalDraft[def.k]||[]).length;
+  const cnt=document.getElementById('md-cnt');
+  if(cnt){
+    cnt.className='md-cnt'+(n>def.quota?' over':'');
+    cnt.innerHTML=`已选 <b>${n}</b> / ${def.quota} 人`;
+  }
+  document.querySelectorAll('#md-tabs .md-tab').forEach((tab,i)=>{
+    const d=MEDAL_DEFS[i]; if(!d) return;
+    const c=(_medalDraft[d.k]||[]).length;
+    const nEl=tab.querySelector('.md-tab-n'); if(nEl) nEl.textContent=c+'/'+d.quota;
+    tab.classList.toggle('full',c>=d.quota);
+  });
+}
+function toggleMedalStudent(k,no){
+  if(!requireTeacher() || !_medalDraft) return;
+  const def=MEDAL_BY_KEY[k]; if(!def) return;
+  const arr=_medalDraft[k]=_medalDraft[k]||[];
+  const i=arr.indexOf(no);
+  if(i>=0){ arr.splice(i,1); }
+  else{
+    if(arr.length>=def.quota){
+      toast(def.full+'最多 '+def.quota+' 人，请先取消一位已选同学',1);
+      return;
+    }
+    arr.push(no);
+  }
+  renderMedalRows(true);
+}
+function restoreMedalAuto(){
+  if(!_medalDraft) return;
+  const def=MEDAL_BY_KEY[_medalDraftKey];
+  _medalDraft[def.k]=(_medalDraftAuto[def.k]||[]).slice();
+  renderMedalRows();
+  toast(def.full+' 已恢复自动名单（点击保存后生效）');
+}
+function restoreAllMedalsAuto(){
+  if(!_medalDraft) return;
+  MEDAL_DEFS.forEach(def=>{ _medalDraft[def.k]=(_medalDraftAuto[def.k]||[]).slice(); });
+  renderMedalRows();
+  toast('已全部恢复自动名单（点击保存后生效）');
+}
+function saveMedalAdjust(){
+  if(!requireTeacher() || !_medalDraft) return;
+  const info=medalWeekInfo();
+  if(_medalDraftWeekKey && _medalDraftWeekKey!==info.key){
+    closeModal(); renderAnnouncements();
+    return toast('已进入新的一周，名单已自动更新，请重新打开调整',1);
+  }
+  const scores=medalScoresForWeek(info.from,info.to);
+  const auto=calcMedalAuto(info.from,info.to,scores);
+  DB.weekMedals=DB.weekMedals||{};
+  const manual={};
+  MEDAL_DEFS.forEach(def=>{
+    const arr=sortMedalNos((_medalDraft[def.k]||[]).slice(0,def.quota),scores,def.k);
+    const a=arr.slice().sort((x,y)=>x-y).join(',');
+    const b=(auto[def.k]||[]).slice().sort((x,y)=>x-y).join(',');
+    if(a!==b) manual[def.k]=arr;
+  });
+  if(Object.keys(manual).length){
+    DB.weekMedals[info.key]={key:info.key,from:info.from,to:info.to,manual,manualAt:Date.now()};
+  }else{
+    delete DB.weekMedals[info.key];
+  }
+  saveAll(); closeModal(); renderAnnouncements();
+  toast(Object.keys(manual).length?'星曜章名单已保存并更新到教师公告栏 ✅':'名单与自动评选一致，已恢复自动名单');
+}
+
+/* 每周一 00:00 自动切换到新一周名单（页面常开、休眠唤醒、跨周都会自动刷新） */
+function medalWeekRefreshCheck(force){
+  const key=medalWeekInfo().key;
+  if(!force && key===_medalWeekSeen) return;
+  _medalWeekSeen=key;
+  const el=document.getElementById('ann-list'); if(el) renderAnnouncements();
+}
+function scheduleMedalWeekUpdate(){
+  clearTimeout(_weekMedalTimer);
+  const now=new Date();
+  const wd=(now.getDay()+6)%7;           // 周一=0
+  let diff=(7-wd)%7;                     // 距离下一个周一的天数（今天周一则为0）
+  if(diff===0 && !(now.getHours()===0 && now.getMinutes()<1)) diff=7;  // 周一 00:00 之后顺延到下周
+  const target=new Date(now.getFullYear(),now.getMonth(),now.getDate()+diff,0,0,2);
+  if(target<=now) target.setDate(target.getDate()+7);
+  _weekMedalTimer=setTimeout(()=>{
+    medalWeekRefreshCheck(true);
+    scheduleMedalWeekUpdate();
+  }, Math.max(1000,target.getTime()-now.getTime()));
+}
+
 /* ---------- 公告 ---------- */
 function publishNotice(){
   if(!requireTeacher()) return;
@@ -3361,13 +3761,14 @@ function doPublishNotice(){
   saveAll(); closeModal(); renderAll(); renderAnnouncements(); toast('公告已发布');
 }
 function renderAnnouncements(){
-  document.getElementById('ann-list').innerHTML=DB.notices.map((n,i)=>`
+  const el=document.getElementById('ann-list'); if(!el) return;
+  el.innerHTML=weekMedalBulletinHTML()+DB.notices.map((n,i)=>`
     <div class="ann-item">
       <div class="a-t">${i===0?'📌 ':''}${esc(n.text.slice(0,28))}${n.text.length>28?'…':''}</div>
       <div style="font-size:13px;line-height:1.8;white-space:pre-wrap">${esc(n.text)}</div>
       <div class="a-m">${esc(n.author)} · ${n.date}
         <a href="javascript:delNotice(${n.id})" style="color:var(--red);text-decoration:none;margin-left:8px">删除</a></div>
-    </div>`).join('') || '<div class="empty-tip">暂无公告</div>';
+    </div>`).join('');
 }
 function delNotice(id){
   if(!requireTeacher()) return;
@@ -3560,7 +3961,7 @@ function applyRole(){
    ========================================================= */
 function renderAll(){
   applyGroups();
-  renderRecord(); renderReview(); renderShine(); renderStats(); renderMall(); renderGroups(); renderParent(); renderMsgs();
+  renderRecord(); renderReview(); renderShine(); renderStats(); renderMall(); renderGroups(); renderParent(); renderMsgs(); renderAnnouncements();
   const n=DB.notices[0]||{text:'',author:'',date:''};
   document.getElementById('notice-body').textContent=n.text;
   document.getElementById('notice-meta').textContent='🟢 '+n.author+' · '+n.date+' · 共 '+DB.notices.length+' 条公告';
@@ -3699,6 +4100,11 @@ if(_LOCAL_DB_RAW){
 renderAll();
 applyRole();
 if(cloudOn()){ setSaveState('☁ 连接云端…'); cloudPull(); startCloudPoll(); }
+/* 星曜章：每周一 00:00 自动更新名单（页面常开 + 休眠唤醒都会检查） */
+_medalWeekSeen=medalWeekInfo().key;
+scheduleMedalWeekUpdate();
+setInterval(()=>medalWeekRefreshCheck(false),30000);
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) medalWeekRefreshCheck(false); });
 
 /* 默认落地页：扫码进来的家长直达家长端，其他人停留在作业登记 */
 const _hashParent = location.hash === '#parent';
