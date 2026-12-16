@@ -271,6 +271,29 @@ body.readonly .sb-send{background:#0f766e}
 .form-row .input{width:100%}
 .modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
 </style>
+<!-- ===== 稳定性防护层（借鉴秒哒错误捕获思路，仅增加防御，不改业务逻辑） =====
+     目标：即使 CDN 脚本加载失败或某段脚本报错，也给出友好提示而非整页白屏/无法使用。 -->
+<script>
+(function(){
+  window.__appErrors = window.__appErrors || [];
+  function note(kind,msg,src){
+    try{ window.__appErrors.push({kind,msg:(''+msg).slice(0,200),src:(''+src||'').slice(0,160),t:Date.now()}); }catch(e){}
+  }
+  /* 资源加载失败（如 CDN 脚本 404/网络中断） */
+  window.addEventListener('error',function(e){
+    var t=e&&e.target;
+    if(t && t!==window && (t.tagName==='SCRIPT'||t.tagName==='LINK')){
+      note('resource','资源加载失败',t.src||t.href||'');
+    }else if(e && e.message){
+      note('script',e.message,(e.filename||'')+':'+(e.lineno||''));
+    }
+  },true);
+  /* 未捕获的 Promise 异常（云同步 fetch 等） */
+  window.addEventListener('unhandledrejection',function(e){
+    note('promise',e&&e.reason&&(e.reason.message||e.reason)||'未知','');
+  });
+})();
+</script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" onerror="window.__XLSX_FAIL=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" onerror="window.__QR_FAIL=1"></script>
 </head>
@@ -650,6 +673,46 @@ function normalizeDB(d){
   if(typeof obj.mallSeq!=='number') obj.mallSeq=10;
   return obj;
 }
+/* 智能合并：云端为骨架，补入本机独有的按日期数据，防止旧云端快照冲掉本机新记录 */
+function mergeDBLocal(cloud, local){
+  if(!local || typeof local!=='object') return cloud;
+  const out=cloud;
+  /* 按日期的任务/登记/复盘字典：本机有而云端没有的日期，整体补入 */
+  ['tasksByDate','records','review','reviewTasksByDate'].forEach(k=>{
+    const c=out[k]||{}, l=local[k]||{};
+    Object.keys(l).forEach(d=>{
+      if(!(d in c) || c[d]==null || (typeof c[d]==='object' && Object.keys(c[d]).length===0)) c[d]=l[d];
+    });
+  });
+  /* 同一日期内：某任务本机有而云端没有，补入该任务（不覆盖云端已有任务） */
+  ['records','review'].forEach(k=>{
+    const c=out[k]||{}, l=local[k]||{};
+    Object.keys(l).forEach(d=>{
+      if(!c[d]) return;
+      Object.keys(l[d]||{}).forEach(t=>{ if(!(t in c[d])) c[d][t]=l[d][t]; });
+    });
+  });
+  /* 按人/组的积分明细：本机独有条目补入（用 d+v+why 去重） */
+  ['points','groupPoints'].forEach(k=>{
+    const c=out[k]||{}, l=local[k]||{};
+    Object.keys(l).forEach(id=>{
+      const ca=Array.isArray(c[id])?c[id]:[];
+      const seen=new Set(ca.map(x=>(x.d||'')+'|'+(x.v||'')+'|'+(x.why||'')));
+      (Array.isArray(l[id])?l[id]:[]).forEach(x=>{
+        const sig=(x.d||'')+'|'+(x.v||'')+'|'+(x.why||'');
+        if(!seen.has(sig)){ ca.push(x); seen.add(sig); }
+      });
+      c[id]=ca;
+    });
+  });
+  /* 留言/闪光/公告：本机独有条目补入（按 id 去重） */
+  ['msgs','shines','notices'].forEach(k=>{
+    if(!Array.isArray(out[k])) return;
+    const ids=new Set(out[k].map(x=>x&&x.id));
+    (Array.isArray(local[k])?local[k]:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out[k].push(x); ids.add(x.id); } });
+  });
+  return out;
+}
 let DB = normalizeDB((()=>{ try{ return JSON.parse(localStorage.getItem(STORE_D)); }catch(e){ return null; } })());
 
 /* 旧数据迁移：全局 DB.tasks → 按日期 tasksByDate（仅迁到有登记记录的那天，或今天） */
@@ -685,6 +748,11 @@ function saveCloudCfg(url,key){
 function cloudHeaders(){
   return {'apikey':CLOUD.anonKey,'Authorization':'Bearer '+CLOUD.anonKey,'Content-Type':'application/json'};
 }
+/* 轻量请求缓存（借鉴秒哒降耗思路）：仅合并短时间内重复触发的云端拉取，
+   写操作后立即失效，正常 30 秒轮询不受影响，多端实时性保持不变。 */
+let _lastPullAt=0, _pullCacheTTL=10000;
+function invalidatePullCache(){ _lastPullAt=0; }
+
 async function cloudFetch(path,opt){
   const res=await fetch(CLOUD.url+'/rest/v1/'+path,{...opt,headers:{...cloudHeaders(),...(opt&&opt.headers||{})}});
   if(!res.ok){ const t=await res.text(); throw new Error(res.status+' '+t.slice(0,160)); }
@@ -694,6 +762,8 @@ let _pullBusy=false, _failCount=0, _pollTimer=null;
 /* 拉取云端快照（带并发锁 + 超时 + 失败退避，避免请求堆积拖垮页面） */
 async function cloudPull(silent){
   if(_pullBusy) return;               // 上一次还没回来就不再叠加请求
+  /* 10 秒内已有成功拉取则跳过：合并 visibilitychange 与轮询的重复触发（不影响 30 秒正常节奏） */
+  if(_lastPullAt && Date.now()-_lastPullAt < _pullCacheTTL && typeof DB==='object') return;
   _pullBusy=true;
   const ctl=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),15000);
@@ -705,7 +775,14 @@ async function cloudPull(silent){
     _failCount=0;
     if(rows && rows.length && rows[0].payload){
       const p=rows[0].payload;
-      if(p.DB) DB=normalizeDB(p.DB);
+      if(p.DB){
+        /* 防丢数据：覆盖前先把当前本机快照留一份带时间戳的备份 */
+        try{ const cur=localStorage.getItem(STORE_D);
+          if(cur){ localStorage.setItem('bdzy-db-backup-v1',cur); localStorage.setItem('bdzy-db-backup-at',new Date().toISOString()); }
+        }catch(e){}
+        /* 智能合并：云端旧快照不会冲掉本机独有日期的数据 */
+        DB=mergeDBLocal(normalizeDB(p.DB), DB);
+      }
       if(!DB.tasksByDate) DB.tasksByDate={};
       Object.keys(DB.tasksByDate).forEach(k=>{ DB.tasksByDate[k]=(DB.tasksByDate[k]||[]).map(x=>typeof x==='string'?x:(x&&x.name)||String(x)); });
       if(Array.isArray(DB.tasks)&&DB.tasks.length&&Object.keys(DB.tasksByDate).length===0){
@@ -720,6 +797,7 @@ async function cloudPull(silent){
       localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
     }
     syncState='cloud'; setSaveState('☁ 已连接云端');
+    _lastPullAt=Date.now();            // 记录本次成功拉取，供短时合并使用
     renderAll();
   }catch(e){
     _failCount++;
@@ -749,6 +827,7 @@ function cloudPush(){
       await cloudFetch('app_state',{method:'POST',headers:{'Prefer':'resolution=merge-duplicates,return=minimal'},
         body:JSON.stringify([{id:1,payload:{DB,GROUP_DEF,STUDENTS},updated_at:new Date().toISOString()}])});
       syncState='cloud'; setSaveState('☁ 已同步到云端');
+      invalidatePullCache();         // 写后立即失效拉取缓存，确保下次拉取拿到最新
     }catch(e){ syncState='error'; setSaveState('⚠ 同步失败',true); console.warn('[cloud] push',e); }
   },800);
 }
@@ -786,6 +865,13 @@ alter table app_state enable row level security;
 create policy "allow all" on app_state
   for all using (true) with check (true);</pre>
     </div>
+    <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px;font-size:12px;color:#92400e;line-height:1.8;margin-bottom:12px">
+      <b>数据安全</b>：每次连接云端前会自动把本机数据留一份备份。<br>
+      <button class="btn" style="margin-top:6px" onclick="exportLocalData()">⬇ 导出本机数据</button>
+      <button class="btn" style="margin-top:6px" onclick="importLocalData()">⬆ 导入数据文件</button>
+      <button class="btn" style="margin-top:6px" onclick="restoreBackup()">♻ 从自动备份恢复</button>
+      <input type="file" id="restore-file" accept=".json" style="display:none" onchange="doImportLocal(this)">
+    </div>
     <div class="modal-actions">
       <button class="btn" onclick="cloudReset()">恢复本机模式</button>
       <button class="btn" onclick="closeModal()">取消</button>
@@ -793,6 +879,42 @@ create policy "allow all" on app_state
     </div>`);
 }
 function toggleSQL(){ const e=document.getElementById('cl-sql'); e.style.display=e.style.display==='none'?'block':'none'; }
+/* 导出本机全部数据为 JSON 文件 */
+function exportLocalData(){
+  const pack={_app:'bdzy',_at:new Date().toISOString(),DB:DB,GROUP_DEF:GROUP_DEF,STUDENTS:STUDENTS};
+  const blob=new Blob([JSON.stringify(pack,null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='班级作业数据备份_'+todayStr()+'.json'; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  toast('已导出本机数据');
+}
+function importLocalData(){ document.getElementById('restore-file').click(); }
+function doImportLocal(input){
+  const f=input.files&&input.files[0]; if(!f) return;
+  const rd=new FileReader();
+  rd.onload=()=>{
+    try{
+      const p=JSON.parse(rd.result);
+      if(!p.DB) throw new Error('文件格式不正确');
+      confirmBox('导入数据会覆盖当前本机数据并同步到云端，确定继续？',()=>{
+        DB=normalizeDB(p.DB);
+        if(Array.isArray(p.GROUP_DEF)&&p.GROUP_DEF.length) GROUP_DEF=p.GROUP_DEF;
+        if(Array.isArray(p.STUDENTS)&&p.STUDENTS.length) STUDENTS=p.STUDENTS;
+        saveAll(); renderAll(); toast('数据已导入并同步');
+      });
+    }catch(e){ toast('导入失败：'+(e.message||'无法解析'),1); }
+  };
+  rd.readAsText(f);
+}
+function restoreBackup(){
+  const b=localStorage.getItem('bdzy-db-backup-v1');
+  if(!b){ toast('没有找到自动备份',1); return; }
+  const at=localStorage.getItem('bdzy-db-backup-at')||'未知时间';
+  confirmBox('将恢复到 '+at+' 的自动备份（覆盖当前数据），确定继续？',()=>{
+    try{ DB=normalizeDB(JSON.parse(b)); saveAll(); renderAll(); toast('已从自动备份恢复'); }
+    catch(e){ toast('备份损坏，无法恢复',1); }
+  });
+}
 async function doSaveCloud(){
   const url=document.getElementById('cl-url').value.trim();
   const key=document.getElementById('cl-key').value.trim();
