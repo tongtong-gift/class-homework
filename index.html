@@ -1263,16 +1263,25 @@ const totalOf = no => { const s=byNo(no); return +(stuPoints(no)+groupScore(s.gr
 /* ---------- 全组完成奖励：订正/背诵通关全员+1 ---------- */
 const BONUS_TAG='grpBonus'; // 奖励明细的标记，便于撤销
 function groupDoneKey(date,task,gname){ return date+'|'+task+'|'+gname; }
-/* 判定某组在某任务下是否全员完成：订正=已订正/A+；背诵=已过关(含需流畅) */
+/* 判定某组在某任务下是否全员完成
+   双数据源：作业登记(DB.records) 或 复盘(DB.review) 任一全员完成即算完成。
+   - 作业登记完成态：已交 done / A+ aplus / 已订正 fixed / 已过关 passed / 需流畅 fluency
+   - 复盘完成态：订正=已订正/A+；背诵=已过关/需流畅 */
 function isGroupAllDone(date,task,g){
-  const day=((DB.review[date]||{})[task]||{});
+  const rv=((DB.review[date]||{})[task]||{});
+  const rc=((DB.records[date]||{})[task]||{});
   const isR=isReciteTask(task,date);
   const mem=g.members;
   if(!mem.length) return false;
+  const doneSet=['done','aplus','fixed','passed','fluency'];
   return mem.every(m=>{
-    const v=day[m.no];
-    if(isR) return v==='passed'||v==='fluency';   // 背诵通关：已过关 / 需流畅(也算通过)
-    return v==='fixed'||(v&&typeof v==='object'); // 订正完成：已订正 / A+
+    // 复盘侧
+    const v=rv[m.no];
+    const rvDone = isR ? (v==='passed'||v==='fluency') : (v==='fixed'||(v&&typeof v==='object'));
+    // 作业登记侧
+    const c=rc[m.no];
+    const rcDone = doneSet.indexOf(c)>=0;
+    return rvDone||rcDone;
   });
 }
 /* 同步全组完成奖励：新达成→每位成员+1；撤销(有人回退)→扣回 */
@@ -1442,8 +1451,11 @@ function renderRecord(){
         <button class="mini-btn" data-act="rename" data-ti="${ti}">重命名</button>
         <span class="muted" style="font-size:12px;margin-left:auto;align-self:center">点击姓名选择状态 →</span>
       </div>
-      ${groupsNow().map(g=>`<div class="group-block">
-        <div class="group-name">● ${esc(g.name)} <span class="cnt">(${g.members.filter(m=>['done','fixed','aplus','passed','fluency'].includes(rec[m.no])).length}/${g.members.length})</span>
+      ${groupsNow().map(g=>{
+        const gDone=g.members.filter(m=>['done','fixed','aplus','passed','fluency'].includes(rec[m.no])).length;
+        const gAllDone=isGroupAllDone(date,t,g);
+        return `<div class="group-block${gAllDone?' all-done':''}">
+        <div class="group-name">● ${esc(g.name)} ${gAllDone?'<span class="grp-star" title="全组完成">⭐</span><span class="grp-badge">全组完成 <b>+1</b></span>':''} <span class="cnt">(${gDone}/${g.members.length})</span>
           <button class="mini-btn" data-act="groupAll" data-ti="${ti}" data-g="${escA(g.name)}" style="margin-left:8px" title="把该组全部成员标记为已交">✅ 全组已交</button>
           <button class="mini-btn" data-act="groupClear" data-ti="${ti}" data-g="${escA(g.name)}" title="清除该组标记">清除</button></div>
         <div class="stu-grid">${g.members.map(s=>{
@@ -1451,7 +1463,7 @@ function renderRecord(){
           const info=ST(st);
           return `<div class="stu-chip ${info.cls}" data-ti="${ti}" data-no="${s.no}" title="点击选择状态">
             <span class="st">${info.label}</span><div class="no">${s.no}</div><div class="nm">${esc(s.name)}</div></div>`;
-        }).join('')}</div></div>`).join('')}
+        }).join('')}</div></div>`;}).join('')}
     </div>`;
   }).join('');
 }
@@ -1494,8 +1506,9 @@ function setStatus(ti,no,val){
   DB.records[date][name]=DB.records[date][name]||{};
   if(val==='') delete DB.records[date][name][no];
   else DB.records[date][name][no]=val;
+  const bonusChanged=syncGroupBonus(date,name);
   saveAll(); closePicker(); renderRecord(); renderStats(); renderReview();
-  if(val) toast(byNo(no).name+' · '+ST(val).label+'（'+(ST(val).v>0?'+'+ST(val).v:ST(val).v)+'分）');
+  if(val) toast(byNo(no).name+' · '+ST(val).label+'（'+(ST(val).v>0?'+'+ST(val).v:ST(val).v)+'分）'+(bonusChanged?' · 全组完成已结算':''));
 }
 function groupAllDone(ti,gname,val){
   if(!requireTeacher()) return;
@@ -1511,8 +1524,9 @@ function groupAllDone(ti,gname,val){
     const l=byNoName(g[1]); if(l) box[l.no]=val;
     (g[2]||[]).forEach(n=>{ const m=byNoName(n); if(m) box[m.no]=val; });
   }
+  const bonusChanged=syncGroupBonus(date,name);
   saveAll(); renderRecord(); renderStats(); renderReview();
-  toast(gname+(val?' 已全部标记为「'+ST(val).label+'」':' 已清除'));
+  toast(gname+(val?' 已全部标记为「'+ST(val).label+'」':' 已清除')+(bonusChanged?' · 全组完成已结算':''));
 }
 function byNoName(n){ return STUDENTS.find(s=>s.name===n); }
 function markAll(ti,st){
@@ -1522,7 +1536,8 @@ function markAll(ti,st){
   DB.records[date]=DB.records[date]||{};
   if(st===''){ delete DB.records[date][name]; }
   else{ DB.records[date][name]={}; STUDENTS.forEach(s=>DB.records[date][name][s.no]=st); }
-  saveAll(); renderRecord(); renderStats(); renderReview(); toast('已批量更新「'+name+'」');
+  const bonusChanged=syncGroupBonus(date,name);
+  saveAll(); renderRecord(); renderStats(); renderReview(); toast('已批量更新「'+name+'」'+(bonusChanged?' · 全组完成已结算':''));
 }
 function delTask(ti){
   if(!requireTeacher()) return;
@@ -1562,6 +1577,7 @@ function doAddTask(){
   arr.push(n); setTasksOf(date,arr);
   const pre=document.getElementById('nt-pre').value;
   if(pre){ DB.records[date]=DB.records[date]||{}; DB.records[date][n]={}; STUDENTS.forEach(s=>DB.records[date][n][s.no]=pre); }
+  if(pre) syncGroupBonus(date,n);
   saveAll(); closeModal(); renderRecord(); renderStats(); renderReview(); toast(date+' 已新增任务「'+n+'」');
 }
 
