@@ -270,16 +270,15 @@ a{color:inherit}
 .pt-seg-btn{border:0;background:#fff;padding:8px 18px;font-size:13px;cursor:pointer;color:var(--tx2);font-weight:600}
 .pt-seg-btn.active{background:var(--blue);color:#fff}
 #gp-type-sub.active,#pt-type-sub.active{background:#dc2626}
-/* 闪光展示：横向滚动日期条 */
-.date-strip-wrap{display:flex;align-items:center;gap:8px;margin:0 0 8px}
+/* 闪光展示：日期筛选并入筛选行，日期标签条仅在有记录时出现 */
+.shine-date-tools{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .date-pick{flex:0 0 auto;border:1px solid var(--bd);background:#fff;border-radius:10px;padding:7px 10px;font-size:13px;color:var(--tx);font-family:inherit;outline:none;height:36px;cursor:pointer}
 .date-pick:hover{border-color:#93c5fd}
 .date-pick:focus{border-color:var(--blue);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
 .date-pick::-webkit-calendar-picker-indicator{cursor:pointer;opacity:.72}
-.date-seg-all,.date-seg-refresh{flex:0 0 auto;border:1px solid var(--bd);background:#fff;border-radius:9px;padding:7px 12px;font-size:13px;cursor:pointer;color:var(--tx2);font-weight:600;white-space:nowrap}
+.date-seg-all{flex:0 0 auto;border:1px solid var(--bd);background:#fff;border-radius:9px;padding:7px 12px;font-size:13px;cursor:pointer;color:var(--tx2);font-weight:600;white-space:nowrap;height:36px}
 .date-seg-all.active{background:var(--blue);border-color:var(--blue);color:#fff}
-.date-seg-refresh:hover{background:#f1f5f9}
-.date-scroll{flex:1 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;border:1px solid var(--bd);border-radius:9px;background:#fff;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+.date-scroll{overflow-x:auto;overflow-y:hidden;border:1px solid var(--bd);border-radius:9px;background:#fff;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;margin:0 0 10px}
 .date-scroll::-webkit-scrollbar{height:5px}
 .date-scroll::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:3px}
 .date-strip{display:flex;gap:6px;padding:5px 7px;width:max-content}
@@ -288,7 +287,7 @@ a{color:inherit}
 .date-chip.active{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
 .date-chip .dc-n{display:block;font-size:10px;opacity:.75;font-weight:400}
 .date-chip.active .dc-n{opacity:.9}
-@media(max-width:640px){.date-strip-wrap{flex-wrap:wrap}.date-scroll{order:3;flex:1 1 100%}}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .rank-head{display:flex;align-items:center;gap:8px;font-weight:600}
 .rank-head .rk{background:#f3f4f6;border-radius:6px;font-size:12px;padding:1px 8px}
 .rank-head .pt{margin-left:auto;color:var(--blue);font-size:13px}
@@ -597,20 +596,17 @@ body.readonly .sb-send{background:#0f766e}
       <button class="btn btn-blue" onclick="openShineModal(0)">＋ 发布闪光展示</button>
     </div>
   </div>
-  <div class="toolbar">
+  <div class="toolbar shine-filter-bar">
     <select class="input" id="shine-group"></select>
     <select class="input" id="shine-stu"></select>
+    <span class="shine-date-tools" id="shine-date-bar">
+      <input type="date" class="date-pick" id="shine-pick-date" onchange="shinePickerChange()" title="选择日期查看闪光展示" aria-label="选择日期查看闪光展示">
+      <button class="date-seg-all" id="shine-all-btn" onclick="shineDateAll()">▦ 全部动态</button>
+    </span>
   </div>
-  <div class="date-strip-wrap" id="shine-date-bar">
-    <input type="date" class="date-pick" id="shine-pick-date" onchange="shinePickerChange()" title="选择日期查看闪光展示" aria-label="选择日期查看闪光展示">
-    <button class="date-seg-all" id="shine-all-btn" onclick="shineDateAll()">▦ 全部动态</button>
-    <div class="date-scroll" id="shine-date-scroll">
-      <div class="date-strip" id="shine-date-strip"></div>
-    </div>
-    <button class="date-seg-refresh" onclick="renderShine()" title="刷新">🔄 刷新</button>
-    <select class="input" id="shine-date" onchange="shineDateOnChange()" style="display:none"></select>
-  </div>
-  <div class="muted" id="shine-date-info" style="font-size:12px;margin:-2px 0 8px"></div>
+  <div class="date-scroll" id="shine-date-scroll"><div class="date-strip" id="shine-date-strip"></div></div>
+  <div class="sr-only" id="shine-date-info" aria-live="polite"></div>
+  <select class="input" id="shine-date" onchange="shineDateOnChange()" style="display:none"></select>
   <div id="shine-list"></div>
 </section>
 
@@ -2171,8 +2167,10 @@ function renderShine(){
   if(dsel) dsel.innerHTML='<option value="">全部日期</option>'+dates.map(d=>`<option value="${d}" ${d===shineViewDate?'selected':''}>${d}</option>`).join('');
   const dpick=document.getElementById('shine-pick-date');
   if(dpick && dpick.value!==shineViewDate) dpick.value=shineViewDate;
-  // 横向滚动日期条
+  // 横向滚动日期条：没有日期记录时整条隐藏，避免留白占位
   const strip=document.getElementById('shine-date-strip');
+  const dscroll=document.getElementById('shine-date-scroll');
+  if(dscroll) dscroll.style.display=dates.length?'':'none';
   if(strip){
     const cnt=d=>DB.shines.filter(x=>x.date===d).length;
     strip.innerHTML=dates.map(d=>{
@@ -3702,17 +3700,17 @@ function sendMessage(){
 
 /* =========================================================
    语文学科 · 星曜章（每周一 00:00 按上周积分自动更新，可手动调整）
-   - 月曜·博学：专注听讲 / 识字能手 / 阅读先锋 + 作业登记加减分 + 全组奖励（上限 25 人）
+   - 月曜·博学：专注听讲 / 识字能手 / 阅读先锋 + 作业登记加减分（上限 25 人）
    - 火曜·尚美：作业优秀 / 书法才艺（上限 10 人）
    - 日曜·明德：坐姿端正 / 品行礼仪 + 家长留言 / 闪光展示（上限 10 人）
    - 水曜·创新：积极思考 / 创新比赛（上限 10 人）
-   - 土曜·力行：小组协作（上限 5 人）
+   - 土曜·力行：小组协作 + 全组完成奖励（上限 5 人）
    - 优化大师导入按「单项/评价项目」细分项目归入对应曜章
    ========================================================= */
 const MEDAL_DEFS=[
   {k:'moon', name:'月曜', full:'月曜·博学', emoji:'🌙', quota:25, withRecord:true,
    reasons:['专注听讲','识字能手','阅读先锋'],
-   desc:'专注听讲、识字能手、阅读先锋 + 作业登记加减分 + 全组奖励'},
+   desc:'专注听讲、识字能手、阅读先锋 + 作业登记加减分'},
   {k:'fire', name:'火曜', full:'火曜·尚美', emoji:'🔥', quota:10, withRecord:false,
    reasons:['作业优秀','书法才艺'], desc:'作业优秀、书法才艺'},
   {k:'sun', name:'日曜', full:'日曜·明德', emoji:'☀️', quota:10, withRecord:false,
@@ -3720,7 +3718,7 @@ const MEDAL_DEFS=[
   {k:'water', name:'水曜', full:'水曜·创新', emoji:'💧', quota:10, withRecord:false,
    reasons:['积极思考','创新比赛'], desc:'积极思考、创新比赛'},
   {k:'earth', name:'土曜', full:'土曜·力行', emoji:'⛰️', quota:5, withRecord:false,
-   reasons:['小组协作'], desc:'小组协作'}
+   reasons:['小组协作'], desc:'小组协作 + 全组完成奖励'},
 ];
 const MEDAL_BY_KEY={}; MEDAL_DEFS.forEach(d=>MEDAL_BY_KEY[d.k]=d);
 let _medalDraft=null, _medalDraftAuto=null, _medalDraftScores=null, _medalDraftKey='moon', _medalSearch='', _medalDraftWeekKey='';
@@ -3783,7 +3781,7 @@ function medalScoresForWeek(from,to){
       if(!p || !inPointRange(p.d,from,to)) return;
       const v=(+p.v||0);
       if(p.tag===SHINE_TAG || p.tag===MSG_TAG){ row.sun+=v; return; }   // 闪光展示 / 家长留言 → 日曜
-      if(p.tag===BONUS_TAG){ row.moon+=v; return; }                    // 全组奖励 → 月曜
+      if(p.tag===BONUS_TAG){ row.earth+=v; return; }                   // 全组完成奖励 → 土曜
       if(p.medal && MEDAL_BY_KEY[p.medal]){ row[p.medal]+=v; return; }  // 优化大师细分项目指定曜章
       const mk=medalKeyOfReason(medalPointReason(p));
       if(mk) row[mk]+=v;
