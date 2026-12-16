@@ -75,8 +75,32 @@ a{color:inherit}
 /* ===== 作业登记 ===== */
 .date-row{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 .legend{display:flex;gap:8px;align-items:center;font-size:13px;flex-wrap:wrap}
-.task-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
-.task-card{background:#fff;border:1px solid var(--bd);border-radius:12px;overflow:hidden}
+/* 多项作业横向并列：可左右滑动，一屏展示多项 */
+.task-cols{display:flex;gap:14px;align-items:flex-start;overflow-x:auto;padding:2px 2px 14px;scroll-snap-type:x proximity}
+.task-cols::-webkit-scrollbar{height:9px}
+.task-cols::-webkit-scrollbar-track{background:#f1f5f9;border-radius:8px}
+.task-cols::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:8px}
+.task-cols::-webkit-scrollbar-thumb:hover{background:#94a3b8}
+.task-card{background:#fff;border:1px solid var(--bd);border-radius:12px;overflow:hidden;flex:0 0 clamp(290px,30vw,340px);scroll-snap-align:start}
+/* 顶部提交情况统计 */
+.rec-summary{margin:12px 0 6px}
+.rs-card{padding:16px 18px}
+.rs-top{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.rs-kpi{display:flex;align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--bd);border-radius:12px;background:var(--cardbg,#fff)}
+.rs-ico{width:42px;height:42px;flex:0 0 42px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:21px;background:#eff6ff}
+.rs-kpi:nth-child(2) .rs-ico{background:#ecfdf5}
+.rs-kpi:nth-child(3) .rs-ico{background:#fff7ed}
+.rs-kpi:nth-child(4) .rs-ico{background:#f5f3ff}
+.rs-label{font-size:12px;color:var(--tx2)}
+.rs-val{font-size:24px;font-weight:800;color:var(--tx);line-height:1.2;margin-top:2px}
+.rs-val small{font-size:13px;font-weight:600;color:var(--tx2)}
+.rs-break{margin-top:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:12px;border-top:1px dashed var(--bd)}
+.rs-break .rs-bt{font-size:12px;color:var(--tx2);font-weight:600;margin-right:2px}
+.rs-item{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:4px 9px;border:1px solid var(--bd);border-radius:16px;background:#fff;color:var(--tx2)}
+.rs-item .dot{width:9px;height:9px;border-radius:50%;flex:0 0 9px}
+.rs-item b{color:var(--tx);font-size:13px}
+.rs-swipe{text-align:center;font-size:12px;color:var(--tx2);margin:2px 0 10px}
+.rs-swipe .arw{color:var(--blue);font-weight:700}
 .task-head{padding:12px 14px 8px}
 .task-head .t{font-weight:700;font-size:15px}
 .task-head .t .subj{background:var(--blue);color:#fff;font-size:11px;padding:2px 7px;border-radius:5px;margin-right:6px;vertical-align:2px}
@@ -86,7 +110,7 @@ a{color:inherit}
 .group-block{border-top:1px solid var(--bd);padding:10px 14px}
 .group-name{font-weight:600;font-size:13px;margin-bottom:8px;display:flex;align-items:center;gap:6px}
 .group-name .cnt{color:var(--tx2);font-weight:400;font-size:12px}
-.stu-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.stu-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
 .stu-chip{position:relative;border:1px solid var(--bd);background:#fff;border-radius:8px;padding:9px 8px 7px;text-align:center;cursor:pointer;user-select:none;transition:.12s}
 .stu-chip:hover{border-color:#93c5fd;transform:translateY(-1px)}
 .stu-chip .no{font-size:11px;color:var(--tx2)}
@@ -384,6 +408,7 @@ body.readonly .sb-send{background:#0f766e}
   </div>
   <div class="hint-bar" id="ro-bar" style="display:none"></div>
 
+  <div id="record-summary" class="rec-summary"></div>
   <div class="task-cols" id="task-cols"></div>
 </section>
 
@@ -1206,10 +1231,52 @@ const ST = k => STATUS.find(s=>s.k===k) || {k:'',label:'点击登记',v:0,color:
 /* =========================================================
    1. 作业登记
    ========================================================= */
+/* 提交情况统计：按状态分项统计当天所有任务的人次 */
+function calcRecordSummary(date,dayTasks){
+  const stateCnt={}; STATUS.forEach(s=>stateCnt[s.k]=0);
+  let unmarked=0;
+  dayTasks.forEach(t=>{
+    const rec=(DB.records[date]||{})[t]||{};
+    STUDENTS.forEach(s=>{
+      const v=rec[s.no];
+      if(v && stateCnt[v]!==undefined) stateCnt[v]++; else unmarked++;
+    });
+  });
+  // 完成口径与卡片进度条一致：已交/已订正/A+/已过关/需流畅
+  const doneKeys=['done','fixed','aplus','passed','fluency'];
+  const finished=doneKeys.reduce((a,k)=>a+stateCnt[k],0);
+  const total=dayTasks.length*STUDENTS.length;
+  const pending=total-finished;
+  const rate=total?Math.round(finished/total*100):0;
+  return {taskCount:dayTasks.length,stateCnt,unmarked,finished,total,pending,rate};
+}
+function renderRecordSummary(date,dayTasks){
+  const el=document.getElementById('record-summary');
+  if(!el) return null;
+  const s=calcRecordSummary(date,dayTasks);
+  const order=['done','aplus','fixed','passed','fluency','bu','needfix','miss','undone','failed','leave'];
+  const items=order.filter(k=>s.stateCnt[k]>0).map(k=>{
+    const st=ST(k);
+    return `<span class="rs-item"><i class="dot" style="background:${st.color}"></i>${st.label} <b>${s.stateCnt[k]}</b></span>`;
+  }).join('');
+  const unmarkedItem=s.unmarked>0?`<span class="rs-item"><i class="dot" style="background:#cbd5e1"></i>未登记 <b>${s.unmarked}</b></span>`:'';
+  el.innerHTML=`<div class="card rs-card">
+    <div class="rs-top">
+      <div class="rs-kpi"><div class="rs-ico">📘</div><div><div class="rs-label">当日作业</div><div class="rs-val">${s.taskCount}<small> 项</small></div></div></div>
+      <div class="rs-kpi"><div class="rs-ico">✅</div><div><div class="rs-label">已完成人次</div><div class="rs-val">${s.finished}<small> / ${s.total}</small></div></div></div>
+      <div class="rs-kpi"><div class="rs-ico">⏳</div><div><div class="rs-label">待处理</div><div class="rs-val">${s.pending}<small> 人次</small></div></div></div>
+      <div class="rs-kpi"><div class="rs-ico">📊</div><div><div class="rs-label">完成率</div><div class="rs-val">${s.rate}<small> %</small></div></div></div>
+    </div>
+    <div class="rs-break"><span class="rs-bt">状态分项：</span>${items||'<span class="muted" style="font-size:12px">暂无登记</span>'}${unmarkedItem}</div>
+  </div>
+  ${s.taskCount>1?`<div class="rs-swipe">共 <b>${s.taskCount}</b> 项任务 · <span class="arw">← 可左右滑动查看 →</span></div>`:''}`;
+  return s;
+}
 function renderRecord(){
   const date=document.getElementById('record-date').value||todayStr();
   const box=document.getElementById('task-cols');
   const dayTasks=tasksOf(date);
+  renderRecordSummary(date,dayTasks);
   if(!dayTasks.length){
     box.innerHTML='<div class="card empty-tip" style="grid-column:1/-1;padding:48px 20px">'
       +'<div style="font-size:28px;margin-bottom:10px">📋</div>'
