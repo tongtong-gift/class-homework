@@ -81,7 +81,8 @@ a{color:inherit}
 .task-cols::-webkit-scrollbar-track{background:#f1f5f9;border-radius:8px}
 .task-cols::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:8px}
 .task-cols::-webkit-scrollbar-thumb:hover{background:#94a3b8}
-.task-card{background:#fff;border:1px solid var(--bd);border-radius:12px;overflow:hidden;flex:0 0 clamp(290px,30vw,340px);scroll-snap-align:start}
+/* 卡片随任务数均匀撑满：任务少时各占一份铺满整行，任务多时保持最小宽度并横向滚动 */
+.task-card{background:#fff;border:1px solid var(--bd);border-radius:12px;overflow:hidden;flex:1 0 clamp(260px,27vw,380px);scroll-snap-align:start}
 /* 顶部提交情况统计 */
 .rec-summary{margin:12px 0 6px}
 .rs-card{padding:16px 18px}
@@ -220,6 +221,16 @@ a{color:inherit}
 .rule-bar{background:var(--orange-l);border:1px solid #fde68a;border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:16px;line-height:1.7}
 .rank-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px}
 .rank-card{background:#fff;border:1px solid var(--bd);border-radius:12px;padding:14px}
+/* 快捷加分 */
+.quick-award{padding:14px 16px}
+.qa-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.qa-ico{font-size:19px}
+.qa-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.qa-row label{font-size:13px;color:var(--tx2);font-weight:600;white-space:nowrap}
+.qa-row .input{width:auto;min-width:150px;padding:7px 10px}
+.qa-row .btn{white-space:nowrap}
+.qa-preview{margin-top:10px;font-size:13px;color:var(--tx2);min-height:18px}
+.qa-preview b{color:var(--blue)}
 .rank-head{display:flex;align-items:center;gap:8px;font-weight:600}
 .rank-head .rk{background:#f3f4f6;border-radius:6px;font-size:12px;padding:1px 8px}
 .rank-head .pt{margin-left:auto;color:var(--blue);font-size:13px}
@@ -469,6 +480,25 @@ body.readonly .sb-send{background:#0f766e}
 <!-- ============ 4 得分统计 ============ -->
 <section class="page" id="page-score">
   <div class="rule-bar">ℹ 个人总分算法：个人总分 = 个人积分 × 100% + 小组得分 × 50%；小组得分 = 组员个人积分合计 × 50% + 小组手动加减分。小组排行按小组得分排序。</div>
+
+  <!-- 快捷加分：下拉选择奖项 + 小组/个人 + 具体对象 -->
+  <div class="card quick-award" style="margin-bottom:16px">
+    <div class="qa-head"><span class="qa-ico">🌟</span><span style="font-weight:700;font-size:15px">快捷加分</span>
+      <span class="muted" style="font-size:12px">选择奖项，可给整组或个人加分</span></div>
+    <div class="qa-row">
+      <label>奖项</label>
+      <select class="input" id="qa-award" onchange="updateAwardPreview()"></select>
+      <label>对象类型</label>
+      <select class="input" id="qa-type" onchange="renderAwardTargets()">
+        <option value="group">👥 小组（全组加分）</option>
+        <option value="student">👤 个人</option>
+      </select>
+      <label id="qa-target-label">小组</label>
+      <select class="input" id="qa-target"></select>
+      <button class="btn btn-blue" data-write onclick="doQuickAward()">✓ 确认加分</button>
+    </div>
+    <div class="qa-preview" id="qa-preview"></div>
+  </div>
 
   <!-- 积分兑换商城：点击展开详细兑换项目 -->
   <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px">
@@ -1942,6 +1972,7 @@ function sinceOf(mode){
 }
 function setBoard(m){ boardMode=m; document.querySelectorAll('.bm-tab').forEach(b=>b.classList.toggle('active',b.dataset.bm===m)); renderStats(); }
 function renderStats(){
+  initQuickAward();
   const since=sinceOf(boardMode), lbl=BM_LABEL[boardMode];
   const rt=document.getElementById('rank-title'), stt=document.getElementById('stu-title');
   if(rt) rt.textContent = lbl?('🏔 '+lbl+'各小组积分排行榜'):'🏔 各小组积分排行榜';
@@ -2006,6 +2037,65 @@ function doAddGroupPoint(gname){
   DB.groupPoints[gname]=DB.groupPoints[gname]||[];
   DB.groupPoints[gname].push({d:todayStr(),v,why:document.getElementById('gp-why').value.trim()||'手动调整'});
   saveAll(); closeModal(); renderStats(); toast(gname+' 得分已更新 '+(v>0?'+':'')+v);
+}
+/* ---------- 快捷加分：预设奖项，可给整组或个人 ---------- */
+const QUICK_AWARDS=[
+  {name:'积极思考',v:1},
+  {name:'作业优秀',v:2},
+  {name:'识字能手',v:1},
+  {name:'阅读先锋',v:5},
+  {name:'小组协作',v:1},
+  {name:'专注听讲',v:1},
+  {name:'坐姿端正',v:1}
+];
+function initQuickAward(){
+  const sel=document.getElementById('qa-award');
+  if(!sel) return;
+  if(!sel.options.length){
+    sel.innerHTML=QUICK_AWARDS.map((a,i)=>`<option value="${i}">${esc(a.name)} · +${a.v}分</option>`).join('');
+  }
+  renderAwardTargets();
+}
+function renderAwardTargets(){
+  const type=document.getElementById('qa-type').value;
+  const sel=document.getElementById('qa-target');
+  const lab=document.getElementById('qa-target-label');
+  if(!sel) return;
+  if(type==='group'){
+    lab.textContent='小组';
+    sel.innerHTML=groupsNow().map(g=>`<option value="${escA(g.name)}">${esc(g.name)}（${g.members.length}人）</option>`).join('');
+  }else{
+    lab.textContent='学生';
+    sel.innerHTML=STUDENTS.slice().sort((a,b)=>a.no-b.no).map(s=>`<option value="${s.no}">${s.no}号 ${esc(s.name)}（${esc(s.group)}）</option>`).join('');
+  }
+  updateAwardPreview();
+}
+function updateAwardPreview(){
+  const el=document.getElementById('qa-preview');
+  if(!el) return;
+  const a=QUICK_AWARDS[+document.getElementById('qa-award').value]||QUICK_AWARDS[0];
+  const type=document.getElementById('qa-type').value;
+  const sel=document.getElementById('qa-target');
+  const who=sel&&sel.selectedOptions&&sel.selectedOptions[0]?sel.selectedOptions[0].textContent:'';
+  el.innerHTML=`将给 <b>${esc(who||'—')}</b> 加「${esc(a.name)}」<b>+${a.v} 分</b>${type==='group'?'（小组得分，全组共享 50%）':''}`;
+}
+function doQuickAward(){
+  if(!requireTeacher()) return;
+  const a=QUICK_AWARDS[+document.getElementById('qa-award').value];
+  const type=document.getElementById('qa-type').value;
+  const target=document.getElementById('qa-target').value;
+  if(!a) return toast('请选择奖项',1);
+  const d=todayStr(), why='🌟'+a.name;
+  if(type==='group'){
+    DB.groupPoints[target]=DB.groupPoints[target]||[];
+    DB.groupPoints[target].push({d,v:a.v,why});
+    saveAll(); renderStats(); toast(target+' · '+a.name+' +'+a.v+'分');
+  }else{
+    const no=+target;
+    DB.points[no]=DB.points[no]||[];
+    DB.points[no].push({d,v:a.v,why});
+    saveAll(); renderStats(); toast((byNo(no)?byNo(no).name:no+'号')+' · '+a.name+' +'+a.v+'分');
+  }
 }
 function showDetail(no){
   const s=byNo(no), st=statusPoints(no), mn=manualPoints(no), g=groupScore(s.group), list=[];
@@ -3138,6 +3228,7 @@ document.getElementById('record-date').onchange=function(){
   renderReview(); renderStats();
 };
 document.getElementById('review-date').onchange=renderReview;
+document.getElementById('qa-target').onchange=updateAwardPreview;
 document.getElementById('shine-group').onchange=renderShine;
 document.getElementById('shine-stu').onchange=renderShine;
 
