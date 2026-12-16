@@ -804,7 +804,7 @@ body.readonly .sb-send{background:#0f766e}
   </div>
   <div class="sb-body" id="sb-notice" style="display:none">
     <div class="sb-sec-t">📣 教师公告栏</div>
-    <p class="sb-p">面向全班家长的公开通知，发布后同步显示在「作业登记」与「家长查看端」顶部公告区。顶部「星曜章」名单按语文学科每周积分自动更新（每周一 00:00），教师可在「积分统计 → 星曜章名单」或公告栏内手动调整。</p>
+    <p class="sb-p">面向全班家长的公开通知，发布后同步显示在「作业登记」与「家长查看端」顶部公告区。顶部「星曜章」名单按语文学科本周积分实时更新（每周一 00:00 自动开启新一期），教师可在「积分统计 → 星曜章名单」或公告栏内手动调整。</p>
     <div id="ann-list"></div>
     <button class="btn btn-blue" style="width:100%;justify-content:center" onclick="publishNotice()">＋ 发布新公告</button>
   </div>
@@ -1386,37 +1386,82 @@ function inPointRange(d,since,until){
 }
 function manualPoints(no){ return (DB.points[no]||[]).reduce((a,b)=>a+b.v,0); }
 function manualPointsSince(no,since,until){ return (DB.points[no]||[]).filter(p=>inPointRange(p.d,since,until)).reduce((a,b)=>a+b.v,0); }
-/* 作业登记里的五种状态分值：已交+1 未交-1 未完成-2 已订正+1 请假0（since/until 限定日期区间） */
+/* 作业登记状态对应的分值 */
+function recordStateV(v){
+  if(v==='done'||v==='fixed') return 1;
+  if(v==='aplus'||v==='passed') return 2;
+  if(v==='fluency') return 1;
+  if(v==='miss'||v==='failed') return -1;
+  if(v==='undone') return -2;
+  return 0;  // bu/needfix/late/leave/空
+}
+/* 复盘状态对应的分值 */
+function reviewStateV(v){
+  if(v==='fixed'||v==='fluency') return 1;
+  if(v==='passed'||v==='aplus') return 2;
+  if(v==='failed') return -1;
+  if(v&&typeof v==='object') return (+v.aplus||0);
+  return 0;
+}
+/* 状态中文说明（积分明细用） */
+function recordStateLabel(v){
+  return ({done:'作业已完成',aplus:'作业 A+',fixed:'作业已订正',miss:'作业未交',undone:'作业未完成',
+    late:'作业已补',bu:'作业已补',needfix:'作业需订正',leave:'请假',
+    passed:'背诵已过关',fluency:'背诵需流畅',failed:'背诵未过关'})[v]||'';
+}
+function reviewStateLabel(v){
+  if(v==='fixed') return '订正完成';
+  if(v==='passed') return '背诵已过关';
+  if(v==='fluency') return '背诵需流畅';
+  if(v==='failed') return '背诵未过关';
+  if(v==='aplus'||(v&&typeof v==='object')) return '订正 A+';
+  if(v==='needfix'||v==='pending') return '需订正';
+  return '';
+}
+/* 作业登记里的状态分值（仅登记侧，供月曜章“作业登记加减分”使用） */
 function recordPoints(no,since,until){
   let p=0;
-  Object.keys(DB.records).filter(d=>inPointRange(d,since,until)).forEach(d=>Object.values(DB.records[d]).forEach(t=>{
-    const v=t[no]; if(!v) return;
-    if(v==='done') p+=1;
-    else if(v==='fixed') p+=1;
-    else if(v==='aplus') p+=2;
-    else if(v==='passed') p+=2;      // 背诵：已过关
-    else if(v==='fluency') p+=1;     // 背诵：需流畅
-    else if(v==='failed') p-=1;      // 背诵：未过关
-    else if(v==='miss') p-=1;
-    else if(v==='undone') p-=2;
-    else if(v==='bu'||v==='needfix'||v==='late') p+=0;
+  Object.keys(DB.records||{}).filter(d=>inPointRange(d,since,until)).forEach(d=>Object.values(DB.records[d]||{}).forEach(t=>{
+    const v=t[no]; if(v===undefined||v==='') return;
+    p+=recordStateV(v);
   }));
   return p;
 }
-/* 复盘页分值：订正（需订正0/已订正+1/A+自定义）+ 背诵（待过关0/已过关+2/未过关-1/需流畅+1） */
+/* 复盘页分值（仅复盘侧） */
 function reviewPoints(no,since,until){
   let p=0;
-  Object.keys(DB.review).filter(d=>inPointRange(d,since,until)).forEach(d=>Object.values(DB.review[d]).forEach(t=>{
-    const v=t[no];
-    if(v==='fixed') p+=1;
-    else if(v==='passed') p+=2;
-    else if(v==='fluency') p+=1;
-    else if(v==='failed') p-=1;
-    else if(v&&typeof v==='object') p+=(+v.aplus||0);
+  Object.keys(DB.review||{}).filter(d=>inPointRange(d,since,until)).forEach(d=>Object.values(DB.review[d]||{}).forEach(t=>{
+    const v=t[no]; if(v===undefined||v==='') return;
+    p+=reviewStateV(v);
   }));
   return p;
 }
-function statusPoints(no,since,until){ return recordPoints(no,since,until)+reviewPoints(no,since,until); }
+/* 同一天同一项目（日期+任务名）只能计一次分：作业登记与作业复盘不重复加分。
+   规则：同一天同一任务，复盘侧已标记 → 以复盘为准；复盘没标记 → 取作业登记。
+   返回 [{d,t,why,v,src}]，积分求和与积分明细共用，确保两处一致。 */
+function taskStatusEntries(no,since,until){
+  const out=[];
+  const dates=new Set([...Object.keys(DB.records||{}),...Object.keys(DB.review||{})]);
+  dates.forEach(d=>{
+    if(!inPointRange(d,since,until)) return;
+    const rec=DB.records[d]||{}, rev=DB.review[d]||{};
+    const tasks=new Set([...Object.keys(rec),...Object.keys(rev)]);
+    tasks.forEach(t=>{
+      const rv=(rev[t]||{})[no];
+      if(rv!==undefined && rv!==''){
+        out.push({d,t,why:reviewStateLabel(rv),v:reviewStateV(rv),src:'review'});
+        return;
+      }
+      const rc=(rec[t]||{})[no];
+      if(rc===undefined || rc==='') return;
+      out.push({d,t,why:recordStateLabel(rc),v:recordStateV(rc),src:'records'});
+    });
+  });
+  return out;
+}
+function statusPoints(no,since,until){
+  return taskStatusEntries(no,since,until).reduce((a,x)=>a+(+x.v||0),0);
+}
 function stuPoints(no,since,until){ return statusPoints(no,since,until)+manualPointsSince(no,since,until); }
 function groupScore(gname,since,until){
   const manual=(DB.groupPoints[gname]||[]).filter(p=>inPointRange(p.d,since,until)).reduce((a,b)=>a+b.v,0);
@@ -2652,30 +2697,7 @@ function pointSourceLabel(p){
 }
 function showDetail(no){
   const s=byNo(no), st=statusPoints(no,scoreFrom,scoreTo), mn=manualPointsSince(no,scoreFrom,scoreTo), g=groupScore(s.group,scoreFrom,scoreTo), list=[];
-  const inR=d=>inPointRange(d,scoreFrom,scoreTo);
-  Object.keys(DB.records).filter(inR).forEach(d=>Object.keys(DB.records[d]).forEach(t=>{
-    const v=DB.records[d][t][no];
-    if(v==='done') list.push({d,t,why:'作业已完成',v:1});
-    else if(v==='aplus') list.push({d,t,why:'作业 A+',v:2});
-    else if(v==='fixed') list.push({d,t,why:'作业已订正',v:1});
-    else if(v==='miss') list.push({d,t,why:'作业未交',v:-1});
-    else if(v==='undone') list.push({d,t,why:'作业未完成',v:-2});
-    else if(v==='late') list.push({d,t,why:'作业已补',v:0});
-    else if(v==='bu') list.push({d,t,why:'作业已补',v:0});
-    else if(v==='needfix') list.push({d,t,why:'作业需订正',v:0});
-    else if(v==='leave') list.push({d,t,why:'请假',v:0});
-    else if(v==='passed') list.push({d,t,why:'背诵已过关',v:2});
-    else if(v==='fluency') list.push({d,t,why:'背诵需流畅',v:1});
-    else if(v==='failed') list.push({d,t,why:'背诵未过关',v:-1});
-  }));
-  Object.keys(DB.review).filter(inR).forEach(d=>Object.keys(DB.review[d]).forEach(t=>{
-    const v=DB.review[d][t][no];
-    if(v==='fixed') list.push({d,t,why:'订正完成',v:1});
-    else if(v==='passed') list.push({d,t,why:'背诵已过关',v:2});
-    else if(v==='fluency') list.push({d,t,why:'背诵需流畅',v:1});
-    else if(v==='failed') list.push({d,t,why:'背诵未过关',v:-1});
-    else if(v&&typeof v==='object') list.push({d,t,why:'订正 A+',v:+v.aplus||0});
-  }));
+  taskStatusEntries(no,scoreFrom,scoreTo).forEach(e=>list.push({d:e.d,t:e.t,why:e.why,v:e.v}));
   (DB.points[no]||[]).filter(p=>inPointRange(p.d,scoreFrom,scoreTo)).forEach(p=>list.push({d:p.d,t:pointSourceLabel(p),why:p.why,v:p.v}));
   list.sort((a,b)=>b.d.localeCompare(a.d));
   const rangeTxt=(scoreFrom||scoreTo)?((scoreFrom||'最早')+' 至 '+(scoreTo||'最新')):'全部日期';
@@ -3513,19 +3535,7 @@ function pqTabWeek(s,dObj){
 }
 function pqTabDetail(s){
   const list=[];
-  Object.keys(DB.records).sort().reverse().forEach(d=>Object.keys(DB.records[d]).forEach(t=>{
-    const v=DB.records[d][t][s.no]; if(!v)return;
-    const map={done:['作业已完成',1],aplus:['作业 A+',2],fixed:['作业已订正',1],miss:['作业未交',-1],undone:['作业未完成',-2],bu:['已补交',0],needfix:['需订正',0],leave:['请假',0],passed:['背诵已过关',2],failed:['背诵未过关',-1],fluency:['背诵需流畅',1]};
-    if(map[v]) list.push({d,why:map[v][0]+' · '+t,v:map[v][1]});
-  }));
-  Object.keys(DB.review).sort().reverse().forEach(d=>Object.keys(DB.review[d]).forEach(t=>{
-    const v=DB.review[d][t][s.no];
-    if(v==='fixed') list.push({d,why:'订正完成 · '+t,v:1});
-    else if(v==='passed') list.push({d,why:'背诵已过关 · '+t,v:2});
-    else if(v==='fluency') list.push({d,why:'背诵需流畅 · '+t,v:1});
-    else if(v==='failed') list.push({d,why:'背诵未过关 · '+t,v:-1});
-    else if(v&&typeof v==='object') list.push({d,why:'订正 A+ · '+t,v:+v.aplus||0});
-  }));
+  taskStatusEntries(s.no).forEach(e=>list.push({d:e.d,why:e.why+' · '+e.t,v:e.v}));
   (DB.points[s.no]||[]).forEach(p=>list.push({d:p.d,why:p.why+((p.tag===SHINE_TAG||p.tag===MSG_TAG)?'':'（'+pointSourceLabel(p)+'）'),v:p.v}));
   list.sort((a,b)=>b.d.localeCompare(a.d));
   return `<div class="card">
@@ -3699,7 +3709,7 @@ function sendMessage(){
 }
 
 /* =========================================================
-   语文学科 · 星曜章（每周一 00:00 按上周积分自动更新，可手动调整）
+   语文学科 · 星曜章（本周一至今日积分实时评选，每周一 00:00 开启新一期，可手动调整）
    - 月曜·博学：专注听讲 / 识字能手 / 阅读先锋 + 作业登记加减分（上限 25 人）
    - 火曜·尚美：作业优秀 / 书法才艺（上限 10 人）
    - 日曜·明德：坐姿端正 / 品行礼仪 + 家长留言 / 闪光展示（上限 10 人）
@@ -3728,15 +3738,14 @@ function ymdToDate(s){
   const p=String(s||'').split('-').map(Number);
   return new Date(p[0]||1970,(p[1]||1)-1,p[2]||1);
 }
-/* 当前应展示的授章周：以本周一为授章日期，统计上一周一至上周日 */
+/* 当前授章周期：本周一至今天实时累计（周四当天获得的星曜分立刻可见）；
+   每周一 00:00 自动进入新一期（key 变为新的周一日期），重新统计并更新名单 */
 function medalWeekInfo(now){
   const d=now ? new Date(now) : new Date();
   const base=new Date(d.getFullYear(),d.getMonth(),d.getDate());
   const wd=(base.getDay()+6)%7;   // 周一=0
   const mon=new Date(base.getFullYear(),base.getMonth(),base.getDate()-wd);
-  const from=new Date(mon.getFullYear(),mon.getMonth(),mon.getDate()-7);
-  const to=new Date(mon.getFullYear(),mon.getMonth(),mon.getDate()-1);
-  return {key:fmtDate(mon), from:fmtDate(from), to:fmtDate(to)};
+  return {key:fmtDate(mon), from:fmtDate(mon), to:fmtDate(base)};
 }
 /* 取手动加减分的事由（去掉开头的🌟等符号与后面的备注） */
 function medalPointReason(p){
@@ -3856,9 +3865,9 @@ function weekMedalBulletinHTML(now){
     </div>`;
   }).join('');
   return `<div class="wm-post" id="week-medal-post">
-    <div class="wm-post-head"><span class="wm-badge">星曜章 · 语文</span><span class="wm-post-title">${st.key} 上周星曜授章名单</span></div>
-    <div class="wm-post-time"><span>🗓 每周一 00:00 自动更新</span><span>· 统计 ${st.from} 至 ${st.to}</span>${anyManual?'<span class="wm-manual-tag">含手动调整</span>':''}</div>
-    <div class="wm-hello">🌙 🔥 ☀️ 💧 ⛰️ 上周星曜授章名单（${medalMd(st.from)}—${medalMd(st.to)}）来啦！</div>
+    <div class="wm-post-head"><span class="wm-badge">星曜章 · 语文</span><span class="wm-post-title">${st.key} 本周星曜章实时名单</span></div>
+    <div class="wm-post-time"><span>🗓 每周一 00:00 开启新一期并自动更新</span><span>· 统计 ${st.from} 至 ${st.to}</span>${anyManual?'<span class="wm-manual-tag">含手动调整</span>':''}</div>
+    <div class="wm-hello">🌙 🔥 ☀️ 💧 ⛰️ 本周星曜章实时名单（${medalMd(st.from)}—${medalMd(st.to)}）来啦！</div>
     ${cards}
     <div class="wm-actions">
       ${isTeacher()?'<button class="btn btn-blue" onclick="openMedalAdjust()">⚙ 手动调整名单</button>':''}
@@ -3880,7 +3889,7 @@ function openMedalAdjust(key,now){
   _medalDraftWeekKey=st.key;
   _medalSearch='';
   openModal(`<h3>⚙ 手动调整星曜章名单 <button class="x" onclick="closeModal()">✕</button></h3>
-    <div class="md-note">统计周期：<b>${st.from} 至 ${st.to}</b>（每周一 00:00 自动更新）。点击学生即可选中或取消，每个曜章<b>不超过上限人数</b>；可取消高分同学改选其他同学，方便把奖章均匀发放给更多孩子。保存后立即更新「教师公告栏」。</div>
+    <div class="md-note">统计周期：<b>${st.from} 至 ${st.to}</b>（本周实时累计，每周一 00:00 自动开启新一期并更新）。点击学生即可选中或取消，每个曜章<b>不超过上限人数</b>；可取消高分同学改选其他同学，方便把奖章均匀发放给更多孩子。保存后立即更新「教师公告栏」。</div>
     <div class="md-tabs" id="md-tabs"></div>
     <div id="md-panel"></div>
     <div class="md-actions">
