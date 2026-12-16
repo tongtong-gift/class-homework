@@ -231,6 +231,11 @@ a{color:inherit}
 .qa-row .btn{white-space:nowrap}
 .qa-preview{margin-top:10px;font-size:13px;color:var(--tx2);min-height:18px}
 .qa-preview b{color:var(--blue)}
+/* 录入得分弹窗：加分/扣分切换 + 事由下拉 */
+.pt-seg{display:inline-flex;border:1px solid var(--bd);border-radius:9px;overflow:hidden}
+.pt-seg-btn{border:0;background:#fff;padding:8px 18px;font-size:13px;cursor:pointer;color:var(--tx2);font-weight:600}
+.pt-seg-btn.active{background:var(--blue);color:#fff}
+#gp-type-sub.active,#pt-type-sub.active{background:#dc2626}
 .rank-head{display:flex;align-items:center;gap:8px;font-weight:600}
 .rank-head .rk{background:#f3f4f6;border-radius:6px;font-size:12px;padding:1px 8px}
 .rank-head .pt{margin-left:auto;color:var(--blue);font-size:13px}
@@ -2005,38 +2010,91 @@ function renderStats(){
         <button class="btn" style="padding:3px 9px" onclick="showDetail(${r.s.no})">📋 明细</button></td>
     </tr>`).join('');
 }
+/* 加分事由下拉项：带预设分值，选中后自动填入分值 */
+const AWARD_REASONS=[
+  {name:'积极思考',v:1},{name:'作业优秀',v:2},{name:'识字能手',v:1},
+  {name:'阅读先锋',v:5},{name:'小组协作',v:1},{name:'专注听讲',v:1},{name:'坐姿端正',v:1},
+  {name:'课堂表现',v:1},{name:'作业完成',v:1},{name:'品行礼仪',v:1},{name:'书法才艺',v:2},{name:'创新比赛',v:2}
+];
+function reasonOptions(){
+  return AWARD_REASONS.map(a=>`<option value="${escA(a.name)}" data-v="${a.v}">${esc(a.name)}（${a.v>0?'+':''}${a.v}分）</option>`).join('');
+}
+/* 切换 加分/扣分：更新按钮高亮与符号 */
+function setPointSign(prefix,sign){
+  const s=document.getElementById(prefix+'-sign'); if(s) s.value=sign;
+  const a=document.getElementById(prefix+'-type-add'), b=document.getElementById(prefix+'-type-sub');
+  if(a) a.classList.toggle('active',sign>0);
+  if(b) b.classList.toggle('active',sign<0);
+  onReasonPick(prefix);
+}
+/* 选事由后自动填分值（按当前加减符号） */
+function onReasonPick(prefix){
+  const sel=document.getElementById(prefix+'-reason'), vEl=document.getElementById(prefix+'-v');
+  if(!sel||!vEl) return;
+  const opt=sel.options[sel.selectedIndex];
+  const base=opt&&opt.getAttribute('data-v')?+opt.getAttribute('data-v'):1;
+  const sg=+(document.getElementById(prefix+'-sign')?.value||1);
+  vEl.value=sg*base;
+}
 function addStudentPoint(no){
   if(!requireTeacher()) return;
   const s=byNo(no);
-  openModal(`<h3>为 ${esc(s.name)}（${no}号）调整积分 <button class="x" onclick="closeModal()">✕</button></h3>
+  openModal(`<h3>录入个人得分 <button class="x" onclick="closeModal()">✕</button></h3>
+    <div class="form-row"><label>对象</label><input class="input" value="${esc(s.name)}（${no}号 · ${esc(s.group)}）" disabled style="background:#f8fafc;color:#64748b"></div>
+    <div class="form-row"><label>类型</label>
+      <div class="pt-seg">
+        <button type="button" class="pt-seg-btn active" id="pt-type-add" onclick="setPointSign('pt',1)">＋ 加分</button>
+        <button type="button" class="pt-seg-btn" id="pt-type-sub" onclick="setPointSign('pt',-1)">－ 扣分</button>
+      </div>
+      <input type="hidden" id="pt-sign" value="1"></div>
+    <div class="form-row"><label>事由分类</label>
+      <select class="input" id="pt-reason" onchange="onReasonPick('pt')">${reasonOptions()}</select></div>
     <div class="form-row"><label>分值（负数表示扣分）</label><input type="number" class="input" id="pt-v" value="1"></div>
-    <div class="form-row"><label>原因</label><input class="input" id="pt-why" placeholder="如：课堂发言积极 / 主动帮助同学"></div>
+    <div class="form-row"><label>备注（选填）</label><input class="input" id="pt-why" placeholder="补充说明，如：课堂发言积极"></div>
     <div class="modal-actions"><button class="btn" onclick="closeModal()">取消</button>
       <button class="btn btn-blue" onclick="doAddPoint(${no})">确认</button></div>`);
+  onReasonPick('pt');
 }
 function doAddPoint(no){
   if(!requireTeacher()) return;
   const v=+document.getElementById('pt-v').value;
   if(!v) return toast('请输入分值',1);
+  const sel=document.getElementById('pt-reason');
+  const reason=sel&&sel.options[sel.selectedIndex]?sel.options[sel.selectedIndex].text.replace(/（[^）]*）$/,''):'手动调整';
+  const note=document.getElementById('pt-why').value.trim();
+  const why='🌟'+reason+(note?' · '+note:'');
   DB.points[no]=DB.points[no]||[];
-  DB.points[no].push({d:todayStr(),v,why:document.getElementById('pt-why').value.trim()||'手动调整'});
-  saveAll(); closeModal(); renderStats(); toast(byNo(no).name+' 积分已更新 '+(v>0?'+':'')+v);
+  DB.points[no].push({d:todayStr(),v,why});
+  saveAll(); closeModal(); renderStats(); toast(byNo(no).name+' · '+reason+' '+(v>0?'+':'')+v+'分');
 }
 function addGroupPoint(gname){
   if(!requireTeacher()) return;
-  openModal(`<h3>为「${esc(gname)}」加分 <button class="x" onclick="closeModal()">✕</button></h3>
-    <div class="form-row"><label>分值</label><input type="number" class="input" id="gp-v" value="1"></div>
-    <div class="form-row"><label>原因</label><input class="input" id="gp-why" placeholder="如：小组作业全体按时完成"></div>
+  openModal(`<h3>录入小组得分 <button class="x" onclick="closeModal()">✕</button></h3>
+    <div class="form-row"><label>选择小组</label>
+      <select class="input" id="gp-target">${groupsNow().map(g=>`<option value="${escA(g.name)}" ${g.name===gname?'selected':''}>${esc(g.name)}（${g.members.length}人）</option>`).join('')}</select></div>
+    <div class="form-row"><label>类型</label>
+      <div class="pt-seg">
+        <button type="button" class="pt-seg-btn active" id="gp-type-add" onclick="setPointSign('gp',1)">＋ 加分</button>
+        <button type="button" class="pt-seg-btn" id="gp-type-sub" onclick="setPointSign('gp',-1)">－ 扣分</button>
+      </div>
+      <input type="hidden" id="gp-sign" value="1"></div>
+    <div class="form-row"><label>事由分类</label>
+      <select class="input" id="gp-reason" onchange="onReasonPick('gp')">${reasonOptions()}</select></div>
+    <div class="form-row"><label>分值（负数表示扣分）</label><input type="number" class="input" id="gp-v" value="1"></div>
     <div class="modal-actions"><button class="btn" onclick="closeModal()">取消</button>
-      <button class="btn btn-blue" onclick="doAddGroupPoint('${escA(gname)}')">确认</button></div>`);
+      <button class="btn btn-blue" onclick="doAddGroupPoint()">确认加分</button></div>`);
+  onReasonPick('gp');
 }
-function doAddGroupPoint(gname){
+function doAddGroupPoint(){
   if(!requireTeacher()) return;
+  const gname=document.getElementById('gp-target').value;
   const v=+document.getElementById('gp-v').value;
   if(!v) return toast('请输入分值',1);
+  const sel=document.getElementById('gp-reason');
+  const reason=sel&&sel.options[sel.selectedIndex]?sel.options[sel.selectedIndex].text.replace(/（[^）]*）$/,''):'手动调整';
   DB.groupPoints[gname]=DB.groupPoints[gname]||[];
-  DB.groupPoints[gname].push({d:todayStr(),v,why:document.getElementById('gp-why').value.trim()||'手动调整'});
-  saveAll(); closeModal(); renderStats(); toast(gname+' 得分已更新 '+(v>0?'+':'')+v);
+  DB.groupPoints[gname].push({d:todayStr(),v,why:'🌟'+reason});
+  saveAll(); closeModal(); renderStats(); toast(gname+' · '+reason+' '+(v>0?'+':'')+v+'分');
 }
 /* ---------- 快捷加分：预设奖项，可给整组或个人 ---------- */
 const QUICK_AWARDS=[
