@@ -42,6 +42,19 @@ a{color:inherit}
 .score-range .sr-to{color:var(--tx2);font-size:13px}
 .score-range .sr-tip{margin-left:auto;font-size:12px;color:var(--tx2)}
 @media(max-width:640px){.score-range .sr-tip{margin-left:0;width:100%}}
+/* 积分等级徽章：星星 / 月亮 / 太阳 */
+.lv-badges{display:inline-flex;align-items:center;gap:4px;margin-left:6px;vertical-align:middle;white-space:nowrap;cursor:help}
+.lv-chip{display:inline-flex;align-items:center;gap:1px;line-height:1}
+.lv-ic{width:15px;height:15px;display:block;flex:0 0 15px}
+.lv-star{color:#f59e0b}
+.lv-moon{color:#6366f1}
+.lv-sun{color:#f97316}
+.lv-n{font-size:10px;font-weight:700;color:var(--tx2);margin-left:1px}
+.lv-rule{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:linear-gradient(90deg,#fffbeb,#fff);border:1px solid #fde68a;border-radius:10px;padding:7px 12px;margin-bottom:10px;font-size:12px;color:#92400e;line-height:1.7}
+.lv-rule .lv-rule-t{font-weight:700;color:#b45309}
+.lv-rule .lv-sep{color:#fbbf24;font-weight:700}
+.lv-rule .lv-rule-tip{margin-left:auto;color:#b45309;opacity:.8}
+@media(max-width:640px){.lv-rule .lv-rule-tip{margin-left:0;width:100%}}
 /* 积分商城 */
 .mall-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
 .mall-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px}
@@ -476,6 +489,13 @@ body.readonly .sb-send{background:#0f766e}
 </head>
 <body>
 
+<!-- 积分等级图标（星星 / 月亮 / 太阳），供积分榜姓名旁引用 -->
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true" focusable="false">
+  <symbol id="lv-star" viewBox="0 0 24 24"><path d="M12 2.5l2.94 5.96 6.56.95-4.75 4.63 1.12 6.54L12 17.5l-5.87 3.08 1.12-6.54L2.5 9.41l6.56-.95L12 2.5z" fill="currentColor"/></symbol>
+  <symbol id="lv-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="currentColor"/></symbol>
+  <symbol id="lv-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.3" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="1.8" x2="12" y2="4.2"/><line x1="12" y1="19.8" x2="12" y2="22.2"/><line x1="1.8" y1="12" x2="4.2" y2="12"/><line x1="19.8" y1="12" x2="22.2" y2="12"/><line x1="4.8" y1="4.8" x2="6.5" y2="6.5"/><line x1="17.5" y1="17.5" x2="19.2" y2="19.2"/><line x1="19.2" y1="4.8" x2="17.5" y2="6.5"/><line x1="6.5" y1="17.5" x2="4.8" y2="19.2"/></g></symbol>
+</svg>
+
 <nav class="topnav">
   <div class="logo-badge">🎒</div>
   <div class="brand-box">
@@ -683,6 +703,16 @@ body.readonly .sb-send{background:#0f766e}
       <button class="btn" onclick="sortBy('total')">按分数排序</button>
       <button class="btn" onclick="sortBy('no')">按学号排序</button>
     </span>
+  </div>
+  <div class="lv-rule" id="lv-rule">
+    <span class="lv-rule-t">🏅 积分等级</span>
+    <span class="lv-chip lv-star"><svg class="lv-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#lv-star"></use></svg></span>
+    <span>每 <b>5 分</b> = 1 颗星</span>
+    <span class="lv-sep">→</span>
+    <span><b>4 颗星</b> = 1 个月亮（20 分）</span>
+    <span class="lv-sep">→</span>
+    <span><b>4 个月亮</b> = 1 个太阳（80 分）</span>
+    <span class="lv-rule-tip">按累计总积分自动升级，不随上方日期筛选变化</span>
   </div>
   <table class="data">
     <thead><tr><th>排名</th><th>学号</th><th>姓名</th><th>所属小组</th><th>个人积分</th><th>小组得分</th><th>个人总分</th><th>操作</th></tr></thead>
@@ -2334,6 +2364,35 @@ function scoreRangeLabel(){
   }
   return BM_LABEL[boardMode]||'';
 }
+/* ===== 积分等级：每 5 分 = ⭐1 颗；4⭐ = 🌙1 个（20分）；4🌙 = ☀️1 个（80分） ===== */
+const LV_STEP=5;          // 每颗星所需积分
+const LV_MOON_STARS=4;    // 4 颗星升 1 个月亮
+const LV_SUN_MOONS=4;     // 4 个月亮升 1 个太阳
+function starLevelOf(points){
+  const pts=Math.max(0,Number(points)||0);
+  const totalStars=Math.floor(pts/LV_STEP);
+  const perSun=LV_MOON_STARS*LV_SUN_MOONS;
+  return {
+    pts,
+    totalStars,
+    sun:Math.floor(totalStars/perSun),
+    moon:Math.floor((totalStars%perSun)/LV_MOON_STARS),
+    star:totalStars%LV_MOON_STARS
+  };
+}
+function lvIconHTML(kind){
+  return `<svg class="lv-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#lv-${kind}"></use></svg>`;
+}
+function starLevelHTML(points){
+  const lv=starLevelOf(points);
+  if(!lv.totalStars) return '';
+  const items=[['sun',lv.sun,'太阳'],['moon',lv.moon,'月亮'],['star',lv.star,'星星']].filter(x=>x[1]>0);
+  const tip='累计 '+lv.pts+' 分：'+items.map(x=>x[2]+'×'+x[1]).join('，')
+    +'（每 '+LV_STEP+' 分 1 颗星，'+LV_MOON_STARS+' 颗星 = 1 个月亮，'+LV_SUN_MOONS+' 个月亮 = 1 个太阳）';
+  return `<span class="lv-badges" title="${esc(tip)}" aria-label="${esc(tip)}">`
+    +items.map(x=>`<span class="lv-chip lv-${x[0]}">${lvIconHTML(x[0])}${x[1]>1?`<span class="lv-n">×${x[1]}</span>`:''}</span>`).join('')
+    +`</span>`;
+}
 function renderStats(){
   initQuickAward();
   const lbl=scoreRangeLabel();
@@ -2366,7 +2425,7 @@ function renderStats(){
 
   const rows=STUDENTS.map(s=>{
     const p=stuPoints(s.no,scoreFrom,scoreTo), g=groupScore(s.group,scoreFrom,scoreTo).total;
-    return {s,p,g,t:+(p+g*0.5).toFixed(1)};
+    return {s,p,g,t:+(p+g*0.5).toFixed(1),totalP:stuPoints(s.no)};
   });
   if(sortMode==='no') rows.sort((a,b)=>a.s.no-b.s.no);
   else rows.sort((a,b)=>b.t-a.t||a.s.no-b.s.no);
@@ -2374,7 +2433,7 @@ function renderStats(){
     <tr class="${sortMode==='total'&&i<3?'rank-top':''}">
       <td>${sortMode==='total'&&i<3?['🥇','🥈','🥉'][i]:(i+1)}</td>
       <td>${r.s.no}</td>
-      <td>${esc(r.s.name)}${r.s.isLeader?' <span style="color:var(--orange)">👑</span>':''}</td>
+      <td style="white-space:nowrap">${esc(r.s.name)}${r.s.isLeader?' <span style="color:var(--orange)">👑</span>':''}${starLevelHTML(r.totalP)}</td>
       <td>${esc(r.s.group)}</td>
       <td class="${r.p>0?'pos':r.p<0?'neg':''}">${r.p>0?'+':''}${r.p}</td>
       <td>${r.g>0?'+':''}${r.g}</td>
