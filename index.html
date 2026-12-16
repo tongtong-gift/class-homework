@@ -239,6 +239,19 @@ a{color:inherit}
 .qa-row .btn{white-space:nowrap}
 .qa-preview{margin-top:10px;font-size:13px;color:var(--tx2);min-height:18px}
 .qa-preview b{color:var(--blue)}
+.qa-stu-panel{margin-top:10px;border-top:1px dashed var(--bd);padding-top:10px}
+.qa-stu-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:12.5px}
+.qa-stu-bar .input{width:auto;min-width:130px;margin-left:auto;padding:4px 8px;font-size:12px}
+.qa-stu-grid{max-height:176px;overflow:auto;border:1px solid var(--bd);border-radius:8px;padding:8px;display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:4px;background:#f8fafc}
+.qa-stu-grid label{display:flex;align-items:center;gap:5px;font-size:12.5px;padding:4px 5px;border-radius:6px;cursor:pointer;background:#fff;border:1px solid #e2e8f0}
+.qa-stu-grid label.on{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8;font-weight:600}
+.qa-stu-grid input{margin:0;flex:0 0 auto}
+.yh-proj-list{border:1px solid var(--bd);border-radius:8px;overflow:hidden;margin-bottom:10px}
+.yh-proj-row{display:flex;align-items:center;gap:8px;padding:7px 10px;font-size:12.5px;border-bottom:1px solid #eef2f7;flex-wrap:wrap}
+.yh-proj-row:last-child{border-bottom:none}
+.yh-proj-row .nm{font-weight:600;flex:1 1 140px}
+.yh-proj-row .cnt{color:var(--tx2);white-space:nowrap}
+.yh-proj-row select{width:auto;min-width:112px;padding:4px 8px;font-size:12px}
 /* 录入得分弹窗：加分/扣分切换 + 事由下拉 */
 .pt-seg{display:inline-flex;border:1px solid var(--bd);border-radius:9px;overflow:hidden}
 .pt-seg-btn{border:0;background:#fff;padding:8px 18px;font-size:13px;cursor:pointer;color:var(--tx2);font-weight:600}
@@ -600,6 +613,15 @@ body.readonly .sb-send{background:#0f766e}
       <label id="qa-target-label">小组</label>
       <select class="input" id="qa-target"></select>
       <button class="btn btn-blue" data-write onclick="doQuickAward()">✓ 确认加分</button>
+    </div>
+    <div class="qa-stu-panel" id="qa-stu-panel" style="display:none">
+      <div class="qa-stu-bar">
+        <span class="muted">可同时勾选多名学生：已选 <b id="qa-stu-count" style="color:var(--blue)">0</b> 人</span>
+        <button type="button" class="mini-btn" onclick="qaStuAll(true)">全选当前</button>
+        <button type="button" class="mini-btn" onclick="qaStuAll(false)">清空选择</button>
+        <input class="input" id="qa-stu-search" placeholder="搜索姓名/学号" oninput="renderAwardTargets(true)">
+      </div>
+      <div class="qa-stu-grid" id="qa-stu-grid"></div>
     </div>
     <div class="qa-preview" id="qa-preview"></div>
   </div>
@@ -1152,8 +1174,8 @@ async function cloudPull(silent){
       localStorage.setItem(STORE_G,JSON.stringify(GROUP_DEF));
       localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
       /* 云端合并后对账闪光/留言积分：缺失的补上、重复/过期的清掉，再推回云端 */
-      const _fxShine=reconcileShinePoints(), _fxMsg=reconcileMessagePoints();
-      if(_fxShine||_fxMsg){
+      const _fxShine=reconcileShinePoints(), _fxMsg=reconcileMessagePoints(), _fxBonus=reconcileGroupBonus();
+      if(_fxShine||_fxMsg||_fxBonus){
         bumpRev();
         localStorage.setItem(STORE_D,JSON.stringify(DB));
         cloudPush();
@@ -1298,7 +1320,7 @@ function doImportLocal(input){
         DB=normalizeDB(p.DB);
         if(Array.isArray(p.GROUP_DEF)&&p.GROUP_DEF.length) GROUP_DEF=p.GROUP_DEF;
         if(Array.isArray(p.STUDENTS)&&p.STUDENTS.length) STUDENTS=p.STUDENTS;
-        reconcileShinePoints(); reconcileMessagePoints();
+        reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus();
         saveAll(); renderAll(); toast('数据已导入并同步');
       });
     }catch(e){ toast('导入失败：'+(e.message||'无法解析'),1); }
@@ -1310,7 +1332,7 @@ function restoreBackup(){
   if(!b){ toast('没有找到自动备份',1); return; }
   const at=localStorage.getItem('bdzy-db-backup-at')||'未知时间';
   confirmBox('将恢复到 '+at+' 的自动备份（覆盖当前数据），确定继续？',()=>{
-    try{ DB=normalizeDB(JSON.parse(b)); reconcileShinePoints(); reconcileMessagePoints(); saveAll(); renderAll(); toast('已从自动备份恢复'); }
+    try{ DB=normalizeDB(JSON.parse(b)); reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); saveAll(); renderAll(); toast('已从自动备份恢复'); }
     catch(e){ toast('备份损坏，无法恢复',1); }
   });
 }
@@ -1380,25 +1402,18 @@ const totalOf = (no,since,until) => { const s=byNo(no); return +(stuPoints(no,si
 /* ---------- 全组完成奖励：订正/背诵通关全员+1 ---------- */
 const BONUS_TAG='grpBonus'; // 奖励明细的标记，便于撤销
 function groupDoneKey(date,task,gname){ return date+'|'+task+'|'+gname; }
-/* 判定某组在某任务下是否全员完成
-   双数据源：作业登记(DB.records) 或 复盘(DB.review) 任一全员完成即算完成。
-   - 作业登记完成态：已交 done / A+ aplus / 已订正 fixed / 已过关 passed / 需流畅 fluency
-   - 复盘完成态：订正=已订正/A+；背诵=已过关/需流畅 */
+/* 判定某组在某任务下是否全员完成（只看「作业复盘」侧，作业登记的交作业不算全组订正）
+   - 订正类任务：全员 已订正 / A+
+   - 背诵类任务：全员 已过关 / 需流畅
+   作业登记页与复盘页共用同一份判定与奖励标记，但必须真的在复盘完成才发星星与 +1 */
 function isGroupAllDone(date,task,g){
   const rv=((DB.review[date]||{})[task]||{});
-  const rc=((DB.records[date]||{})[task]||{});
   const isR=isReciteTask(task,date);
   const mem=g.members;
   if(!mem.length) return false;
-  const doneSet=['done','aplus','fixed','passed','fluency'];
   return mem.every(m=>{
-    // 复盘侧
     const v=rv[m.no];
-    const rvDone = isR ? (v==='passed'||v==='fluency') : (v==='fixed'||(v&&typeof v==='object'));
-    // 作业登记侧
-    const c=rc[m.no];
-    const rcDone = doneSet.indexOf(c)>=0;
-    return rvDone||rcDone;
+    return isR ? (v==='passed'||v==='fluency') : (v==='fixed'||(v&&typeof v==='object'));
   });
 }
 /* 同步全组完成奖励：新达成→每位成员+1；撤销(有人回退)→扣回 */
@@ -1424,6 +1439,46 @@ function syncGroupBonus(date,task){
       });
       changed++;
     }
+  });
+  return changed;
+}
+/* 对账全组完成奖励：以「复盘全员完成」为唯一标准，
+   误加的奖励（例如仅凭作业登记已交就发放的）撤销并扣回积分，漏发的补上，幂等不重复 */
+function reconcileGroupBonus(){
+  let changed=0;
+  applyGroups();   // 确保按最新分组名单判定，避免云端刚拉取时学生分组未同步
+  DB.groupBonus=DB.groupBonus||{}; DB.points=DB.points||{};
+  /* 1) 先清理不符合条件的奖励标记（含已删除任务/已换组名） */
+  Object.keys(DB.groupBonus).forEach(k=>{
+    const i=k.indexOf('|'), j=k.lastIndexOf('|');
+    const d=i>=0?k.slice(0,i):'', t=(i>=0&&j>i)?k.slice(i+1,j):'', gname=j>=0?k.slice(j+1):'';
+    const g=groupsNow().find(x=>x.name===gname);
+    if(!g || !isGroupAllDone(d,t,g)){
+      delete DB.groupBonus[k];
+      Object.keys(DB.points).forEach(no=>{
+        const arr=DB.points[no]||[];
+        DB.points[no]=arr.filter(p=>!(p&&p.tag===BONUS_TAG&&p.key===k));
+      });
+      changed++;
+    }
+  });
+  /* 2) 清理没有奖励标记对应的孤立奖励积分 */
+  Object.keys(DB.points).forEach(no=>{
+    const arr=DB.points[no]||[];
+    const kept=arr.filter(p=>!(p&&p.tag===BONUS_TAG&&!DB.groupBonus[p.key]));
+    if(kept.length!==arr.length){ DB.points[no]=kept; changed++; }
+  });
+  /* 3) 对已有复盘记录的日期/任务补做结算（复盘真正全员完成却漏发的补上） */
+  const pairs={};
+  Object.keys(DB.review||{}).forEach(d=>{
+    Object.keys(DB.review[d]||{}).forEach(t=>{ pairs[d+'\u0001'+t]=[d,t]; });
+  });
+  Object.keys(DB.reviewTasksByDate||{}).forEach(d=>{
+    (DB.reviewTasksByDate[d]||[]).forEach(t=>{ pairs[d+'\u0001'+t]=[d,t]; });
+  });
+  Object.keys(pairs).forEach(k=>{
+    const [d,t]=pairs[k];
+    changed+=syncGroupBonus(d,t);
   });
   return changed;
 }
@@ -2424,6 +2479,7 @@ const QUICK_AWARDS=[
   {name:'专注听讲',v:1},
   {name:'坐姿端正',v:1}
 ];
+let _qaStuSel=new Set();
 function initQuickAward(){
   const sel=document.getElementById('qa-award');
   if(!sel) return;
@@ -2432,17 +2488,54 @@ function initQuickAward(){
   }
   renderAwardTargets();
 }
+/* 个人加分：多选学生 */
+function qaStuFiltered(){
+  const q=(document.getElementById('qa-stu-search')?.value||'').trim().toLowerCase();
+  return STUDENTS.slice().sort((a,b)=>a.no-b.no).filter(s=>!q||String(s.no).indexOf(q)>=0||String(s.name).toLowerCase().indexOf(q)>=0);
+}
+function qaToggleStu(no,on){
+  if(on) _qaStuSel.add(+no); else _qaStuSel.delete(+no);
+  const box=document.querySelector('.qa-stu-grid input.qa-stu[value="'+no+'"]');
+  if(box&&box.parentElement) box.parentElement.classList.toggle('on',!!on);
+  qaUpdateCount(); updateAwardPreview();
+}
+function qaUpdateCount(){
+  const el=document.getElementById('qa-stu-count'); if(el) el.textContent=String(_qaStuSel.size);
+}
+function qaStuAll(on){
+  if(!on){ _qaStuSel.clear(); renderAwardTargets(); return; }
+  qaStuFiltered().forEach(s=>_qaStuSel.add(s.no));
+  renderAwardTargets();
+}
+function qaSelectedNos(){
+  if(_qaStuSel.size) return [..._qaStuSel];
+  const checked=[...document.querySelectorAll('.qa-stu:checked')].map(c=>+c.value).filter(Boolean);
+  if(checked.length) return checked;
+  const sel=document.getElementById('qa-target');
+  const v=sel&&sel.value?+sel.value:0;
+  return v?[v]:[];
+}
 function renderAwardTargets(){
   const type=document.getElementById('qa-type').value;
   const sel=document.getElementById('qa-target');
   const lab=document.getElementById('qa-target-label');
+  const panel=document.getElementById('qa-stu-panel');
   if(!sel) return;
   if(type==='group'){
-    lab.textContent='小组';
+    lab.textContent='小组'; sel.style.display='';
+    if(panel) panel.style.display='none';
     sel.innerHTML=groupsNow().map(g=>`<option value="${escA(g.name)}">${esc(g.name)}（${g.members.length}人）</option>`).join('');
   }else{
-    lab.textContent='学生';
+    lab.textContent='学生'; sel.style.display='none';
+    if(panel) panel.style.display='';
     sel.innerHTML=STUDENTS.slice().sort((a,b)=>a.no-b.no).map(s=>`<option value="${s.no}">${s.no}号 ${esc(s.name)}（${esc(s.group)}）</option>`).join('');
+    sel.value='';   // 个人模式以勾选网格为准，避免未勾选时默认加给第一名学生
+    const grid=document.getElementById('qa-stu-grid');
+    if(grid){
+      const list=qaStuFiltered();
+      grid.innerHTML=list.length?list.map(s=>`<label class="${_qaStuSel.has(s.no)?'on':''}"><input type="checkbox" class="qa-stu" value="${s.no}" ${_qaStuSel.has(s.no)?'checked':''} onchange="qaToggleStu(${s.no},this.checked)">${s.no} ${esc(s.name)}</label>`).join(''):'<div class="muted" style="font-size:12px">没有匹配的学生</div>';
+    }
+    qaUpdateCount();
   }
   updateAwardPreview();
 }
@@ -2451,26 +2544,45 @@ function updateAwardPreview(){
   if(!el) return;
   const a=QUICK_AWARDS[+document.getElementById('qa-award').value]||QUICK_AWARDS[0];
   const type=document.getElementById('qa-type').value;
-  const sel=document.getElementById('qa-target');
-  const who=sel&&sel.selectedOptions&&sel.selectedOptions[0]?sel.selectedOptions[0].textContent:'';
-  el.innerHTML=`将给 <b>${esc(who||'—')}</b> 加「${esc(a.name)}」<b>+${a.v} 分</b>${type==='group'?'（小组得分，全组共享 50%）':''}`;
+  if(type==='group'){
+    const sel=document.getElementById('qa-target');
+    const who=sel&&sel.selectedOptions&&sel.selectedOptions[0]?sel.selectedOptions[0].textContent:'—';
+    el.innerHTML=`将给 <b>${esc(who)}</b> 加「${esc(a.name)}」<b>+${a.v} 分</b>（小组得分，全组共享 50%）`;
+    return;
+  }
+  const nos=qaSelectedNos();
+  if(!nos.length){ el.innerHTML=`请在下方勾选学生（可多选），给每人加「${esc(a.name)}」<b>+${a.v} 分</b>`; return; }
+  const names=nos.slice(0,4).map(no=>{const s=byNo(no); return s?s.name:(no+'号');}).join('、');
+  el.innerHTML=`将给 <b>${nos.length} 名学生</b>（${esc(names)}${nos.length>4?' 等':''}）每人加「${esc(a.name)}」<b>+${a.v} 分</b>`;
 }
 function doQuickAward(){
   if(!requireTeacher()) return;
   const a=QUICK_AWARDS[+document.getElementById('qa-award').value];
   const type=document.getElementById('qa-type').value;
-  const target=document.getElementById('qa-target').value;
   if(!a) return toast('请选择奖项',1);
   const d=todayStr(), why='🌟'+a.name;
   if(type==='group'){
+    const target=document.getElementById('qa-target').value;
+    if(!target) return toast('请选择小组',1);
     DB.groupPoints[target]=DB.groupPoints[target]||[];
     DB.groupPoints[target].push({d,v:a.v,why});
     saveAll(); renderStats(); toast(target+' · '+a.name+' +'+a.v+'分');
   }else{
-    const no=+target;
-    DB.points[no]=DB.points[no]||[];
-    DB.points[no].push({d,v:a.v,why});
-    saveAll(); renderStats(); toast((byNo(no)?byNo(no).name:no+'号')+' · '+a.name+' +'+a.v+'分');
+    const nos=qaSelectedNos();
+    if(!nos.length) return toast('请至少勾选一名学生',1);
+    nos.forEach(no=>{
+      DB.points[no]=DB.points[no]||[];
+      DB.points[no].push({d,v:a.v,why});
+    });
+    _qaStuSel.clear();
+    saveAll(); renderStats();
+    if(nos.length===1){
+      const no=nos[0];
+      toast((byNo(no)?byNo(no).name:no+'号')+' · '+a.name+' +'+a.v+'分');
+    }else{
+      const names=nos.slice(0,3).map(no=>byNo(no)?byNo(no).name:no+'号').join('、');
+      toast('已为 '+nos.length+' 名学生（'+names+(nos.length>3?' 等':'')+'）各加「'+a.name+'」+'+a.v+'分');
+    }
   }
 }
 /* 积分明细来源标签 */
@@ -2551,6 +2663,52 @@ function yhFindCol(header,keys){
   }
   return -1;
 }
+/* 解析「单项」点评记录表：按学生×点评项名称汇总次数（待改进/扣分记为负分） */
+function parseYhdsDetailSheet(aoa){
+  if(!Array.isArray(aoa)||!aoa.length) return null;
+  let hi=-1, cols=null;
+  for(let i=0;i<Math.min(aoa.length,12);i++){
+    const h=(aoa[i]||[]).map(x=>String(x||'').replace(/\s/g,''));
+    const cName=h.findIndex(x=>x==='学生姓名'||x==='姓名');
+    const cProj=h.findIndex(x=>/点评项名称|评价项目|评价内容|项目名称|点评项|标签|事由/.test(x));
+    if(cName>=0 && cProj>=0){
+      let cCnt=-1;
+      for(let j=0;j<h.length;j++){ if(h[j]==='点评次数'||h[j]==='次数'||h[j]==='人次'){ cCnt=j; break; } }
+      if(cCnt<0){ for(let j=0;j<h.length;j++){ if(h[j].indexOf('次数')>=0 && h[j].indexOf('总')<0){ cCnt=j; break; } } }
+      const cType=h.findIndex(x=>x==='类型'||x==='评价类型'||x==='性质');
+      hi=i; cols={cName,cProj,cCnt,cType}; break;
+    }
+  }
+  if(hi<0) return null;
+  const agg={}, items=[];
+  for(let i=hi+1;i<aoa.length;i++){
+    const r=aoa[i]||[];
+    const name=String(r[cols.cName]||'').trim();
+    const proj=String(r[cols.cProj]||'').trim();
+    if(!name||!proj||/合计|总计|全班/.test(name)) continue;
+    const type=cols.cType>=0?String(r[cols.cType]||''):'';
+    let cnt=cols.cCnt>=0?(+r[cols.cCnt]||0):1;
+    if(!cnt) continue;
+    if(/待改进|扣分|减分|违纪|批评/.test(type)) cnt=-Math.abs(cnt);
+    else cnt=Math.abs(cnt);
+    const k=name+'\u0001'+proj;
+    if(!agg[k]) agg[k]={name,proj,v:0,count:0};
+    agg[k].v+=cnt; agg[k].count+=Math.abs(cnt);
+  }
+  const list=Object.values(agg).filter(x=>x.v!==0);
+  if(!list.length) return null;
+  const pm={};
+  list.forEach(x=>{
+    if(!pm[x.proj]) pm[x.proj]={name:x.proj,total:0,count:0};
+    pm[x.proj].total+=x.v; pm[x.proj].count+=x.count;
+  });
+  const projects=Object.values(pm).sort((a,b)=>(b.count-a.count)||a.name.localeCompare(b.name,'zh'));
+  return {items:list, projects};
+}
+function yhMedalOptions(sel){
+  return MEDAL_DEFS.map(d=>`<option value="${d.k}" ${d.k===sel?'selected':''}>${d.emoji} ${d.full}</option>`).join('')
+    +`<option value="" ${!sel?'selected':''}>不归入曜章</option>`;
+}
 function parseYhds(input){
   const f=input.files&&input.files[0]; if(!f) return;
   if(!window.XLSX){
@@ -2585,7 +2743,21 @@ function parseYhds(input){
       }
       if(!rows.length) return toast('文件中没有解析到学生数据',1);
       rows.forEach(x=>{ const s=STUDENTS.find(s=>s.name===x.name); x.no=s?s.no:null; });
-      YHDS={rows,matched:rows.filter(x=>x.no),missing:rows.filter(x=>!x.no)};
+      /* 尝试读取「单项」等明细表：按点评项名称归入曜章 */
+      let detail=null;
+      try{
+        (wb.SheetNames||[]).forEach(sn=>{
+          if(sn==='个人') return;
+          const sh=wb.Sheets[sn]; if(!sh) return;
+          const d=parseYhdsDetailSheet(XLSX.utils.sheet_to_json(sh,{header:1,defval:''}));
+          if(d && (!detail || d.items.length>detail.items.length)) detail=d;
+        });
+      }catch(e){ console.warn('明细解析跳过',e); }
+      if(detail){
+        detail.medals=detail.projects.map(pr=>medalKeyOfReason(pr.name)||'');
+        detail.matched=detail.items.filter(it=>STUDENTS.some(s=>s.name===it.name)).length;
+      }
+      YHDS={rows,matched:rows.filter(x=>x.no),missing:rows.filter(x=>!x.no),detail};
       renderYhdsPreview(f.name);
     }catch(err){ console.error(err); toast('文件解析失败：'+(err.message||err),1); }
   };
@@ -2600,13 +2772,29 @@ function renderYhdsPreview(fname){
   const box=document.getElementById('yh-preview'); if(!box) return;
   const hasFlower=YHDS.rows.some(r=>r.flower>0);
   const tot=YHDS.matched.reduce((a,x)=>a+yhValueOf(x),0);
+  const det=YHDS.detail;
+  const detTot=det?det.items.reduce((a,x)=>a+x.v,0):0;
+  const detHtml=det?`
+    <div style="font-weight:700;font-size:13px;margin:10px 0 6px">🧩 细分项目归入曜章（来自点评明细表）</div>
+    <div class="yh-proj-list">
+      ${det.projects.map((pr,i)=>`<div class="yh-proj-row">
+        <span class="nm">${esc(pr.name)}</span>
+        <span class="cnt">${pr.total>0?'+':''}${pr.total} 分 · ${pr.count} 次</span>
+        <select class="input yh-proj-medal" data-idx="${i}">${yhMedalOptions(det.medals[i])}</select>
+      </div>`).join('')}
+    </div>
+    <div class="muted" style="font-size:12px;margin:-4px 0 10px">已按点评项名称自动归类，可在下拉中改选曜章或选择「不归入曜章」；导入后按项目计入个人积分，并同步计入对应曜章。</div>`:`
+    <div class="form-row"><label>整批导入积分归入曜章</label>
+      <select class="input" id="yh-default-medal">${yhMedalOptions('moon')}</select></div>`;
   box.innerHTML=`
     <div style="background:#f8fafc;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.9;margin-bottom:10px">
       📄 ${esc(fname)}<br>
       共解析 <b>${YHDS.rows.length}</b> 名学生，成功匹配 <b style="color:#059669">${YHDS.matched.length}</b> 人
       ${YHDS.missing.length?`，未匹配 <b style="color:#dc2626">${YHDS.missing.length}</b> 人`:'，全部匹配 ✔'}<br>
-      取分依据：<b>${hasFlower?'表扬红花数量':'表扬次数 − 待改进次数'}</b>　导入后本班合计 <b>${tot>0?'+':''}${tot}</b> 分
+      取分依据：<b>${det?'点评明细表「单项」各项目次数':(hasFlower?'表扬红花数量':'表扬次数 − 待改进次数')}</b>　导入后本班合计 <b>${(det?detTot:tot)>0?'+':''}${det?detTot:tot}</b> 分
+      ${det?`<br><span style="color:#0369a1">✅ 已识别细分项目 <b>${det.projects.length}</b> 个，将按项目分别计入个人积分与曜章</span>`:''}
     </div>
+    ${detHtml}
     <div style="margin-bottom:8px;font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <label style="display:flex;align-items:center;gap:5px"><input type="radio" name="yh-mode" value="add" checked> 累加（在本系统现有积分上增加）</label>
       <label style="display:flex;align-items:center;gap:5px"><input type="radio" name="yh-mode" value="cover"> 覆盖（清空这些学生的手动积分后再写入）</label>
@@ -2626,17 +2814,46 @@ function doYhdsImport(){
   if(!YHDS || !YHDS.matched.length) return toast('请先选择并解析 Excel 文件',1);
   const mode=(document.querySelector('input[name=yh-mode]:checked')||{}).value||'add';
   const d=(document.getElementById('yh-date')||{}).value||todayStr();
-  const hasFlower=YHDS.rows.some(r=>r.flower>0);
-  const src=hasFlower?'表扬红花':'表扬'+'\u2212'+'待改进';
-  YHDS.matched.forEach(x=>{
-    const v=yhValueOf(x);
-    if(mode==='cover') DB.points[x.no]=[];
-    if(v===0) return;
-    DB.points[x.no]=DB.points[x.no]||[];
-    DB.points[x.no].push({d,v,why:'优化大师导入（'+src+'）',src:'yhds'});
-  });
+  const det=YHDS.detail;
+  if(mode==='cover') YHDS.matched.forEach(x=>{ DB.points[x.no]=[]; });   // 覆盖模式：先清空这些学生的手动积分
+  if(det && det.items.length){
+    /* 按细分项目导入：每个项目写入一条积分记录，并带 medal 指定归入的曜章 */
+    const medalMap={};
+    document.querySelectorAll('.yh-proj-medal').forEach(sel=>{
+      const pr=det.projects[+sel.dataset.idx];
+      if(pr) medalMap[pr.name]=sel.value||'';
+    });
+    const byNo={};
+    det.items.forEach(it=>{
+      const s=STUDENTS.find(x=>x.name===it.name); if(!s) return;
+      (byNo[s.no]=byNo[s.no]||[]).push(it);
+    });
+    Object.keys(byNo).forEach(no=>{
+      DB.points[no]=DB.points[no]||[];
+      byNo[no].forEach(it=>{
+        if(!it.v) return;
+        const mk=Object.prototype.hasOwnProperty.call(medalMap,it.proj)?medalMap[it.proj]:(medalKeyOfReason(it.proj)||'');
+        const rec={d,v:it.v,why:'优化大师导入·'+it.proj,src:'yhds'};
+        if(mk) rec.medal=mk;
+        DB.points[no].push(rec);
+      });
+    });
+  }else{
+    const hasFlower=YHDS.rows.some(r=>r.flower>0);
+    const src=hasFlower?'表扬红花':'表扬\u2212待改进';
+    const defSel=document.getElementById('yh-default-medal');
+    const defMedal=defSel?defSel.value:'';
+    YHDS.matched.forEach(x=>{
+      const v=yhValueOf(x);
+      if(v===0) return;
+      DB.points[x.no]=DB.points[x.no]||[];
+      const rec={d,v,why:'优化大师导入（'+src+'）',src:'yhds'};
+      if(defMedal) rec.medal=defMedal;
+      DB.points[x.no].push(rec);
+    });
+  }
   saveAll(); closeModal(); renderStats(); renderMall();
-  toast('已导入 '+YHDS.matched.length+' 名学生积分'+(YHDS.missing.length?('，跳过 '+YHDS.missing.length+' 人'):''));
+  toast('已导入 '+YHDS.matched.length+' 名学生积分'+(det?'（按细分项目归入曜章）':'')+(YHDS.missing.length?('，跳过 '+YHDS.missing.length+' 人'):''));
   YHDS=null;
 }
 
@@ -2756,7 +2973,7 @@ function resetAll(){
   confirmBox('清空所有作业登记、订正记录与加减分？学生、分组、任务与留言会保留。', function(){
     const tb=DB.tasksByDate, n=DB.notices, m=DB.msgs, sh=DB.shines;
     DB=defaultDB(); DB.tasksByDate=tb; DB.notices=n; DB.msgs=m;     DB.shines=sh;
-    reconcileShinePoints(); reconcileMessagePoints();
+    reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus();
     saveAll(); renderAll(); toast('已清空所有登记记录');
   });
 }
@@ -3426,20 +3643,21 @@ function sendMessage(){
 
 /* =========================================================
    语文学科 · 星曜章（每周一 00:00 按上周积分自动更新，可手动调整）
-   - 月曜·博学：专注听讲 / 识字能手 / 阅读先锋 + 作业登记加减分（上限 25 人）
+   - 月曜·博学：专注听讲 / 识字能手 / 阅读先锋 + 作业登记加减分 + 全组奖励（上限 25 人）
    - 火曜·尚美：作业优秀 / 书法才艺（上限 10 人）
-   - 日曜·明德：坐姿端正 / 品行礼仪（上限 10 人）
+   - 日曜·明德：坐姿端正 / 品行礼仪 + 家长留言 / 闪光展示（上限 10 人）
    - 水曜·创新：积极思考 / 创新比赛（上限 10 人）
    - 土曜·力行：小组协作（上限 5 人）
+   - 优化大师导入按「单项/评价项目」细分项目归入对应曜章
    ========================================================= */
 const MEDAL_DEFS=[
   {k:'moon', name:'月曜', full:'月曜·博学', emoji:'🌙', quota:25, withRecord:true,
    reasons:['专注听讲','识字能手','阅读先锋'],
-   desc:'专注听讲、识字能手、阅读先锋 + 作业登记加减分'},
+   desc:'专注听讲、识字能手、阅读先锋 + 作业登记加减分 + 全组奖励'},
   {k:'fire', name:'火曜', full:'火曜·尚美', emoji:'🔥', quota:10, withRecord:false,
    reasons:['作业优秀','书法才艺'], desc:'作业优秀、书法才艺'},
   {k:'sun', name:'日曜', full:'日曜·明德', emoji:'☀️', quota:10, withRecord:false,
-   reasons:['坐姿端正','品行礼仪'], desc:'坐姿端正、品行礼仪'},
+   reasons:['坐姿端正','品行礼仪'], desc:'坐姿端正、品行礼仪 + 家长留言、闪光展示'},
   {k:'water', name:'水曜', full:'水曜·创新', emoji:'💧', quota:10, withRecord:false,
    reasons:['积极思考','创新比赛'], desc:'积极思考、创新比赛'},
   {k:'earth', name:'土曜', full:'土曜·力行', emoji:'⛰️', quota:5, withRecord:false,
@@ -3465,17 +3683,29 @@ function medalWeekInfo(now){
 }
 /* 取手动加减分的事由（去掉开头的🌟等符号与后面的备注） */
 function medalPointReason(p){
-  if(!p || p.tag || p.src) return '';   // 闪光/留言/全组奖励/优化大师导入不计入曜章维度
+  if(!p || p.tag) return '';   // 闪光/留言/全组奖励由标签直接归入对应曜章
   let s=String(p.why||'').replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/,'').trim();
   const i=s.indexOf(' · ');
   if(i>=0) s=s.slice(0,i).trim();
   return s;
 }
+/* 别名匹配：优化大师导出的点评项名称（如【博雅】专注听讲、【明德】遵守纪律）也能自动归类 */
+const MEDAL_ALIASES={
+  moon:['专注','听讲','识字','阅读','朗读','博雅'],
+  fire:['作业优秀','优秀作业','书法','才艺','书写'],
+  sun:['坐姿','品行','礼仪','文明','明德','纪律','午休','课前准备','帮助同学'],
+  water:['积极思考','思考','创新','比赛','竞赛'],
+  earth:['小组协作','协作','合作']
+};
 function medalKeyOfReason(reason){
   if(!reason) return '';
   for(let i=0;i<MEDAL_DEFS.length;i++){
     const def=MEDAL_DEFS[i];
-    if(def.reasons.some(kw=>reason===kw || reason.indexOf(kw)===0)) return def.k;
+    if(def.reasons.some(kw=>reason.indexOf(kw)>=0)) return def.k;
+  }
+  for(let i=0;i<MEDAL_DEFS.length;i++){
+    const def=MEDAL_DEFS[i], al=MEDAL_ALIASES[def.k]||[];
+    if(al.some(kw=>reason.indexOf(kw)>=0)) return def.k;
   }
   return '';
 }
@@ -3492,8 +3722,12 @@ function medalScoresForWeek(from,to){
     const no=+k, row=map[no]; if(!row) return;
     (DB.points[k]||[]).forEach(p=>{
       if(!p || !inPointRange(p.d,from,to)) return;
+      const v=(+p.v||0);
+      if(p.tag===SHINE_TAG || p.tag===MSG_TAG){ row.sun+=v; return; }   // 闪光展示 / 家长留言 → 日曜
+      if(p.tag===BONUS_TAG){ row.moon+=v; return; }                    // 全组奖励 → 月曜
+      if(p.medal && MEDAL_BY_KEY[p.medal]){ row[p.medal]+=v; return; }  // 优化大师细分项目指定曜章
       const mk=medalKeyOfReason(medalPointReason(p));
-      if(mk) row[mk]+=(+p.v||0);
+      if(mk) row[mk]+=v;
     });
   });
   return map;
@@ -4090,8 +4324,8 @@ if(applyParentToken()){ /* 已切换为家长身份 */ }
 
 /* 启动对账：仅对已存在的本机数据补记历史闪光/留言积分（幂等不重复；全新设备等云端数据回来后再对账） */
 if(_LOCAL_DB_RAW){
-  const _bootShine=reconcileShinePoints(), _bootMsg=reconcileMessagePoints();
-  if(_bootShine||_bootMsg){
+  const _bootShine=reconcileShinePoints(), _bootMsg=reconcileMessagePoints(), _bootBonus=reconcileGroupBonus();
+  if(_bootShine||_bootMsg||_bootBonus){
     bumpRev();
     try{ localStorage.setItem(STORE_D, JSON.stringify(DB)); }catch(e){}
   }
