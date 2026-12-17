@@ -300,6 +300,13 @@ table.data td{padding:10px 12px;border-bottom:1px solid #f3f4f6;font-size:13px}
 table.data tr:hover td{background:#fafbff}
 tr.rank-top td{background:#fffdf5}
 .pos{color:#dc2626;font-weight:600}
+/* 加分撤销面板 */
+.undo-list{max-height:52vh;overflow:auto;border:1px solid var(--bd);border-radius:10px}
+.undo-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid #f1f5f9}
+.undo-row:last-child{border-bottom:0}
+.undo-main{flex:1;min-width:0}
+.undo-main b{font-size:13px;color:var(--tx)}
+.undo-sub{font-size:12px;color:var(--tx2);margin-top:3px}
 .neg{color:#059669;font-weight:600}
 
 /* ===== 分组 ===== */
@@ -629,6 +636,7 @@ body.readonly .sb-send{background:#0f766e}
       <label id="qa-target-label">小组</label>
       <select class="input" id="qa-target"></select>
       <button class="btn btn-blue" data-write onclick="doQuickAward()">✓ 确认加分</button>
+      <button class="btn" data-write onclick="openUndoPanel()" title="撤销加错的手动/快捷加分">↩ 撤销</button>
     </div>
     <div class="qa-stu-panel" id="qa-stu-panel" style="display:none">
       <div class="qa-stu-bar">
@@ -897,6 +905,7 @@ function defaultDB(){
     weekMedals:{},  // weekMedals['周一日期'] = {key,from,to,manual:{月/火/日/水/土:[学号]},manualAt}（星曜章手动调整）
     notices:[{id:1,text:"【欢迎使用教师反馈版面】这里会实时发布班级语文学习动态：作业完成情况、背诵进度、书写表现与阶段小结，请家长常来看看。",author:"班主任",date:todayStr()}],
     msgs:[],
+    undoLog:[],     // undoLog[] = {op,ts,kind,desc,entries:[{bucket,key,d,v,why}]} 手动/快捷加分撤销记录
     comments:{},    // comments[no] = [{d,text,author}]
     shines:[
       {id:1,date:"2026-10-21",title:"了不起的演讲家",points:1,likes:3,note:"优秀作业展示墙",students:[1,18,23,24,28,31,41]},
@@ -924,7 +933,7 @@ function normalizeDB(d){
     if(!obj[k] || typeof obj[k]!=='object' || Array.isArray(obj[k])) obj[k]={};
   });
   if(!Array.isArray(obj.notices) || !obj.notices.length) obj.notices=base.notices;
-  ['msgs','shines','tasks'].forEach(k=>{ if(!Array.isArray(obj[k])) obj[k]=[]; });
+  ['msgs','shines','tasks','undoLog'].forEach(k=>{ if(!Array.isArray(obj[k])) obj[k]=[]; });
   if(typeof obj.shineSeq!=='number') obj.shineSeq=10;
   if(typeof obj.msgSeq!=='number')   obj.msgSeq=10;
   if(!Array.isArray(obj.mall) || !obj.mall.length) obj.mall=base.mall;
@@ -963,8 +972,8 @@ function mergeDBLocal(cloud, local){
       c[id]=ca;
     });
   });
-  /* 留言/闪光/公告：本机独有条目补入（按 id 去重） */
-  ['msgs','shines','notices'].forEach(k=>{
+  /* 留言/闪光/公告/撤销记录：本机独有条目补入（按 id 去重） */
+  ['msgs','shines','notices','undoLog'].forEach(k=>{
     if(!Array.isArray(out[k])) return;
     const ids=new Set(out[k].map(x=>x&&x.id));
     (Array.isArray(local[k])?local[k]:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out[k].push(x); ids.add(x.id); } });
@@ -1023,8 +1032,8 @@ function mergeCloudIntoLocal(cloud, local){
       ll[id]=la;
     });
   });
-  /* 留言/闪光/公告：按 id 补入云端独有 */
-  ['msgs','shines','notices'].forEach(k=>{
+  /* 留言/闪光/公告/撤销记录：按 id 补入云端独有 */
+  ['msgs','shines','notices','undoLog'].forEach(k=>{
     if(!Array.isArray(out[k])) return;
     const ids=new Set(out[k].map(x=>x&&x.id));
     (Array.isArray(c[k])?c[k]:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out[k].push(x); ids.add(x.id); } });
@@ -2482,7 +2491,8 @@ function renderStats(){
       <td>${r.g>0?'+':''}${r.g}</td>
       <td style="font-weight:700">${r.t}</td>
       <td style="white-space:nowrap"><button class="btn" style="padding:3px 9px" onclick="addStudentPoint(${r.s.no})">＋ 加分</button>
-        <button class="btn" style="padding:3px 9px" onclick="showDetail(${r.s.no})">📋 明细</button></td>
+        <button class="btn" style="padding:3px 9px" onclick="showDetail(${r.s.no})">📋 明细</button>
+        <button class="btn" style="padding:3px 9px" data-write onclick="openUndoPanel(${r.s.no})">↩ 撤销</button></td>
     </tr>`).join('');
 }
 /* 加分事由下拉项：带预设分值，选中后自动填入分值 */
@@ -2538,8 +2548,10 @@ function doAddPoint(no){
   const reason=sel&&sel.options[sel.selectedIndex]?sel.options[sel.selectedIndex].text.replace(/（[^）]*）$/,''):'手动调整';
   const note=document.getElementById('pt-why').value.trim();
   const why='🌟'+reason+(note?' · '+note:'');
+  const op=newOpId();
   DB.points[no]=DB.points[no]||[];
-  DB.points[no].push({d:todayStr(),v,why});
+  DB.points[no].push({d:todayStr(),v,why,op});
+  markUndo(op,'point',byNo(no).name+' · '+reason+' '+(v>0?'+':'')+v+'分',[{b:'points',k:no}]);
   saveAll(); closeModal(); renderStats(); toast(byNo(no).name+' · '+reason+' '+(v>0?'+':'')+v+'分');
 }
 function addGroupPoint(gname){
@@ -2567,8 +2579,10 @@ function doAddGroupPoint(){
   if(!v) return toast('请输入分值',1);
   const sel=document.getElementById('gp-reason');
   const reason=sel&&sel.options[sel.selectedIndex]?sel.options[sel.selectedIndex].text.replace(/（[^）]*）$/,''):'手动调整';
+  const op=newOpId();
   DB.groupPoints[gname]=DB.groupPoints[gname]||[];
-  DB.groupPoints[gname].push({d:todayStr(),v,why:'🌟'+reason});
+  DB.groupPoints[gname].push({d:todayStr(),v,why:'🌟'+reason,op});
+  markUndo(op,'group',gname+' · '+reason+' '+(v>0?'+':'')+v+'分',[{b:'groupPoints',k:gname}]);
   saveAll(); closeModal(); renderStats(); toast(gname+' · '+reason+' '+(v>0?'+':'')+v+'分');
 }
 /* ---------- 快捷加分：预设奖项，可给整组或个人 ---------- */
@@ -2666,16 +2680,20 @@ function doQuickAward(){
   if(type==='group'){
     const target=document.getElementById('qa-target').value;
     if(!target) return toast('请选择小组',1);
+    const op=newOpId();
     DB.groupPoints[target]=DB.groupPoints[target]||[];
-    DB.groupPoints[target].push({d,v:a.v,why});
+    DB.groupPoints[target].push({d,v:a.v,why,op});
+    markUndo(op,'group','快捷 · '+target+' · '+a.name+' +'+a.v+'分',[{b:'groupPoints',k:target}]);
     saveAll(); renderStats(); toast(target+' · '+a.name+' +'+a.v+'分');
   }else{
     const nos=qaSelectedNos();
     if(!nos.length) return toast('请至少勾选一名学生',1);
+    const op=newOpId();
     nos.forEach(no=>{
       DB.points[no]=DB.points[no]||[];
-      DB.points[no].push({d,v:a.v,why});
+      DB.points[no].push({d,v:a.v,why,op});
     });
+    markUndo(op,'student','快捷 · '+nos.length+'人 · '+a.name+' +'+a.v+'分',nos.map(no=>({b:'points',k:no})));
     _qaStuSel.clear();
     saveAll(); renderStats();
     if(nos.length===1){
@@ -2686,6 +2704,93 @@ function doQuickAward(){
       toast('已为 '+nos.length+' 名学生（'+names+(nos.length>3?' 等':'')+'）各加「'+a.name+'」+'+a.v+'分');
     }
   }
+}
+/* ============ 加分撤销：精确回滚手动/快捷加分，不影响系统自动分 ============ */
+let _undoSeq=Date.now();
+function newOpId(){ return 'op'+(_undoSeq++).toString(36)+Math.random().toString(36).slice(2,6); }
+/* 记录一次可撤销的批量加分操作 */
+function markUndo(op,kind,desc,entries){
+  if(!Array.isArray(DB.undoLog)) DB.undoLog=[];
+  DB.undoLog.unshift({id:op,op,kind,desc,entries,ts:Date.now()});
+  if(DB.undoLog.length>120) DB.undoLog.length=120;
+}
+/* 判断一条积分记录是否为可撤销的“手动/快捷加分”（排除闪光/留言/全组奖励/优化大师/兑换） */
+function isManualPoint(p){
+  return p && !p.tag && !p.src && !p.revoked &&
+    (typeof p.why==='string') && p.why.indexOf('🌟')===0;
+}
+/* 汇总当前可撤销的操作：带 op 的新记录按批次合并；历史无 op 的手工分按“同日同事由”合并 */
+function gatherUndoItems(no){
+  const items=[];
+  (DB.undoLog||[]).forEach(log=>{
+    const hits=(log.entries||[]).filter(e=>no==null||(e.b==='points'&&+e.k===+no));
+    if(!hits.length) return;
+    // 只剩确实仍存在该 op 记录的条目才展示
+    let cnt=0;
+    hits.forEach(e=>{ const arr=(DB[e.b]||{})[e.k]||[]; cnt+=arr.filter(p=>p&&p.op===log.op).length; });
+    if(!cnt) return;
+    items.push({op:log.op,desc:log.desc,kind:log.kind,ts:log.ts,count:cnt,
+      detail:hits.map(e=>(e.b==='points'?(byNo(+e.k)?byNo(+e.k).name:e.k+'号'):e.k)).join('、')});
+  });
+  // 历史手工分（无 op）：扫描积分与小组分
+  const scan=(bucket,label)=>{
+    Object.keys(DB[bucket]||{}).forEach(k=>{
+      if(no!=null && !(bucket==='points'&&+k===+no)) return;
+      (DB[bucket][k]||[]).forEach(p=>{
+        if(p.op||!isManualPoint(p)) return;
+        let item=items.find(x=>x.legacy&&x.bucket===bucket&&x.k===String(k)&&x.d===p.d&&x.why===p.why&&x.v===p.v);
+        if(!item){ item={legacy:true,bucket,k:String(k),d:p.d,why:p.why,v:p.v,count:0,desc:label+' · '+p.why,kind:bucket==='points'?'point':'group'}; items.push(item); }
+        item.count++;
+      });
+    });
+  };
+  scan('points','个人'); scan('groupPoints','小组');
+  return items;
+}
+/* 打开撤销面板：no 为学号时只看该生，为空显示快捷加分区的全部可撤销项 */
+function openUndoPanel(no){
+  if(!requireTeacher()) return;
+  const list=gatherUndoItems(no==null?null:+no);
+  const title=no==null?'撤销快捷加分':'撤销「'+esc(byNo(+no)?byNo(+no).name:(+no)+'号')+'」加分';
+  openModal(`<h3>↩ ${title} <button class="x" onclick="closeModal()">✕</button></h3>
+    <div class="muted" style="font-size:12px;line-height:1.7;margin-bottom:10px">
+      只可撤销手动/快捷加分（🌟 标记）；闪光展示、家长留言、全组奖励、优化大师导入、积分兑换等系统加分请到对应版块处理。<br>
+      一次给多人加分会作为一个批次整体撤销，撤销后积分立即同步。
+    </div>
+    <div class="undo-list">${list.length?list.map((x,i)=>`
+      <div class="undo-row">
+        <div class="undo-main"><b>${esc(x.desc)}</b>
+          <div class="undo-sub">${x.legacy?esc(x.d):new Date(x.ts).toLocaleString('zh-CN')} · ${esc(x.kind==='group'?'小组':x.kind==='student'?'个人':(x.legacy&&x.bucket==='groupPoints'?'小组':'个人'))}${x.detail?' · '+esc(x.detail):''} · ${x.count} 条</div></div>
+        <button class="mini-btn danger" onclick="doUndoItem(${i},${no==null?'null':+no})">↩ 撤销</button>
+      </div>`).join(''):'<div class="muted" style="padding:16px;text-align:center">暂无可撤销的加分记录</div>'}</div>
+    <div class="modal-actions"><button class="btn" onclick="closeModal()">关闭</button></div>`);
+}
+function doUndoItem(idx,no){
+  if(!requireTeacher()) return;
+  const items=gatherUndoItems(no==null?null:+no);
+  const it=items[idx]; if(!it) return toast('记录已变化，请重新打开',1);
+  let removed=0;
+  if(it.legacy){
+    const arr=(DB[it.bucket]||{})[it.k]||[];
+    const kept=arr.filter(p=>!(p && !p.op && isManualPoint(p) && p.d===it.d && p.why===it.why && p.v===it.v));
+    removed=arr.length-kept.length;
+    DB[it.bucket][it.k]=kept;
+  }else{
+    (DB.undoLog||[]).forEach(log=>{
+      if(log.op!==it.op) return;
+      (log.entries||[]).forEach(e=>{
+        const arr=(DB[e.b]||{})[e.k]||[];
+        const kept=arr.filter(p=>!(p&&p.op===it.op));
+        removed+=arr.length-kept.length;
+        DB[e.b][e.k]=kept;
+      });
+    });
+    DB.undoLog=(DB.undoLog||[]).filter(x=>x.op!==it.op);
+  }
+  if(!removed) return toast('没有可撤销的积分，可能已被撤销',1);
+  saveAll(); renderStats(); if(typeof renderParent==='function') renderParent();
+  toast('已撤销 '+removed+' 条加分');
+  openUndoPanel(no==null?null:+no);  // 刷新面板
 }
 /* 积分明细来源标签 */
 function pointSourceLabel(p){
