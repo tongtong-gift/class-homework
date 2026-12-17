@@ -378,6 +378,8 @@ tr.rank-top td{background:#fffdf5}
 .wm-post-title{font-weight:800;font-size:14px;color:#1f2937;line-height:1.5}
 .wm-post-time{font-size:11px;color:var(--tx2);margin-bottom:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .wm-manual-tag{background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:4px;padding:0 5px;font-size:10px}
+.wm-rule-tip{background:#fef2f2;border:1px solid #fecaca;border-radius:7px;padding:6px 9px;font-size:11px;color:#991b1b;line-height:1.6;margin-bottom:8px}
+.wm-rule-tip b{color:#b91c1c}
 .wm-hello{background:#fffbeb;border:1px dashed #fcd34d;border-radius:8px;padding:8px 10px;font-size:13px;color:#78350f;line-height:1.7;margin-bottom:10px}
 .wm-medal{border:1px solid #e5e7eb;border-radius:9px;padding:9px 10px;margin-bottom:8px;background:#fff}
 .wm-medal-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:13px;line-height:1.6;margin-bottom:4px}
@@ -412,6 +414,9 @@ tr.rank-top td{background:#fffdf5}
 .md-row:last-child{border-bottom:none}
 .md-row:hover{background:#f8fafc}
 .md-row.sel{background:#eff6ff}
+.md-row.no-qual{background:#fef2f2;cursor:not-allowed;opacity:.85}
+.md-row.no-qual .md-name{color:#991b1b}
+.md-row.no-qual .md-check{border-color:#fca5a5;color:#dc2626}
 .md-row .md-check{width:18px;height:18px;border:1.5px solid #cbd5e1;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:#fff;flex:0 0 18px;background:#fff}
 .md-row.sel .md-check{background:var(--blue);border-color:var(--blue)}
 .md-row .md-no{color:var(--tx2);font-size:12px;min-width:24px}
@@ -423,6 +428,7 @@ tr.rank-top td{background:#fffdf5}
 .md-flag{font-size:10px;border-radius:4px;padding:1px 5px;background:#f1f5f9;color:#64748b;white-space:nowrap}
 .md-flag.auto{background:#dcfce7;color:#166534}
 .md-flag.other{background:#ede9fe;color:#5b21b6}
+.md-flag.noqual{background:#fee2e2;color:#b91c1c}
 .md-empty{padding:26px;text-align:center;color:var(--tx2);font-size:13px}
 .md-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
 .md-actions .md-right{margin-left:auto;display:flex;gap:8px}
@@ -3836,7 +3842,7 @@ const MEDAL_DEFS=[
    reasons:['小组协作'], desc:'小组协作 + 全组完成奖励'},
 ];
 const MEDAL_BY_KEY={}; MEDAL_DEFS.forEach(d=>MEDAL_BY_KEY[d.k]=d);
-let _medalDraft=null, _medalDraftAuto=null, _medalDraftScores=null, _medalDraftKey='moon', _medalSearch='', _medalDraftWeekKey='';
+let _medalDraft=null, _medalDraftAuto=null, _medalDraftScores=null, _medalDraftKey='moon', _medalSearch='', _medalDraftWeekKey='', _medalDraftBad={};
 let _weekMedalTimer=null, _medalWeekSeen='';
 
 function ymdToDate(s){
@@ -3909,13 +3915,43 @@ function sortMedalNos(nos,scores,key){
     return (vb-va)||(a-b);
   });
 }
-/* 自动评选：各维度正分从高到低取前 N 名；同分按学号升序 */
+/* 获章资格：统计周期内「未交(miss) + 未完成(undone)」累计次数。
+   同一天同一项目以复盘为准（与 taskStatusEntries 去重一致）；请假/已补(needfix)/已过均不计入。
+   一周内 ≥2 次者取消本周所有星曜章参评资格。 */
+function medalMissUndoneCount(no,from,to){
+  let n=0;
+  const dates=new Set([...Object.keys(DB.records||{}),...Object.keys(DB.review||{})]);
+  dates.forEach(d=>{
+    if(!inPointRange(d,from,to)) return;
+    const rec=DB.records[d]||{}, rev=DB.review[d]||{};
+    const tasks=new Set([...Object.keys(rec),...Object.keys(rev)]);
+    tasks.forEach(t=>{
+      // 复盘有标记则以复盘为准（含已订正/已过关），不再看登记侧状态
+      const rv=(rev[t]||{})[no];
+      if(rv!==undefined && rv!=='') return;
+      const rc=(rec[t]||{})[no];
+      if(rc==='miss'||rc==='undone') n++;
+    });
+  });
+  return n;
+}
+/* 本周被取消星曜章资格的学号集合：{no:次数} */
+function medalDisqualified(from,to){
+  const bad={};
+  STUDENTS.forEach(s=>{
+    const c=medalMissUndoneCount(s.no,from,to);
+    if(c>=2) bad[s.no]=c;
+  });
+  return bad;
+}
+/* 自动评选：各维度正分从高到低取前 N 名（须有获章资格）；同分按学号升序 */
 function calcMedalAuto(from,to,scores){
   scores=scores||medalScoresForWeek(from,to);
+  const bad=medalDisqualified(from,to);
   const out={};
   MEDAL_DEFS.forEach(def=>{
     out[def.k]=STUDENTS.map(s=>({no:s.no,v:scores[s.no]?scores[s.no][def.k]:0}))
-      .filter(x=>x.v>0)
+      .filter(x=>x.v>0 && !bad[x.no])
       .sort((a,b)=>(b.v-a.v)||(a.no-b.no))
       .slice(0,def.quota)
       .map(x=>x.no);
@@ -3928,6 +3964,7 @@ function getMedalWeekState(now){
   const rec=(DB.weekMedals&&DB.weekMedals[info.key])||null;
   const scores=medalScoresForWeek(info.from,info.to);
   const auto=calcMedalAuto(info.from,info.to,scores);
+  const bad=medalDisqualified(info.from,info.to);
   const winners={}, manualFlags={};
   MEDAL_DEFS.forEach(def=>{
     const has=!!(rec && rec.manual && Object.prototype.hasOwnProperty.call(rec.manual,def.k) && Array.isArray(rec.manual[def.k]));
@@ -3935,7 +3972,7 @@ function getMedalWeekState(now){
       const seen={}; const arr=[];
       rec.manual[def.k].forEach(no=>{
         const n=+no;
-        if(byNo(n)&&!seen[n]){ seen[n]=1; arr.push(n); }
+        if(byNo(n)&&!seen[n]&&!bad[n]){ seen[n]=1; arr.push(n); }  // 无资格者不进入手动名单
       });
       winners[def.k]=sortMedalNos(arr,scores,def.k);
       manualFlags[def.k]=true;
@@ -3944,7 +3981,7 @@ function getMedalWeekState(now){
       manualFlags[def.k]=false;
     }
   });
-  return {info,key:info.key,from:info.from,to:info.to,rec,scores,auto,winners,manualFlags};
+  return {info,key:info.key,from:info.from,to:info.to,rec,scores,auto,winners,manualFlags,bad};
 }
 function medalMd(ymd){
   const p=String(ymd||'').split('-');
@@ -3972,6 +4009,7 @@ function weekMedalBulletinHTML(now){
   return `<div class="wm-post" id="week-medal-post">
     <div class="wm-post-head"><span class="wm-badge">星曜章 · 语文</span><span class="wm-post-title">${st.key} 本周星曜章实时名单</span></div>
     <div class="wm-post-time"><span>🗓 每周一 00:00 开启新一期并自动更新</span><span>· 统计 ${st.from} 至 ${st.to}</span>${anyManual?'<span class="wm-manual-tag">含手动调整</span>':''}</div>
+    <div class="wm-rule-tip">📌 获章条件：本周「未交 / 未完成」累计 ≥2 次者不予授章（请假、已订正、已补作业不影响）。${st.bad&&Object.keys(st.bad).length?`本周 <b>${Object.keys(st.bad).length}</b> 人暂不具备资格。`:'本周全员具备参评资格。'}</div>
     <div class="wm-hello">🌙 🔥 ☀️ 💧 ⛰️ 本周星曜章实时名单（${medalMd(st.from)}—${medalMd(st.to)}）来啦！</div>
     ${cards}
     <div class="wm-actions">
@@ -3985,16 +4023,18 @@ function weekMedalBulletinHTML(now){
 function openMedalAdjust(key,now){
   if(!requireTeacher()) return;
   const st=getMedalWeekState(now);
-  _medalDraft={}; _medalDraftAuto={}; _medalDraftScores=st.scores;
+  _medalDraft={}; _medalDraftAuto={}; _medalDraftScores=st.scores; _medalDraftBad=st.bad||{};
   MEDAL_DEFS.forEach(def=>{
-    _medalDraft[def.k]=(st.winners[def.k]||[]).slice();
+    // 无获章资格（本周≥2次未交/未完成）者从草稿中剔除，且不可再被选入
+    _medalDraft[def.k]=(st.winners[def.k]||[]).filter(n=>!_medalDraftBad[n]).slice();
     _medalDraftAuto[def.k]=(st.auto[def.k]||[]).slice();
   });
   _medalDraftKey=(key && MEDAL_BY_KEY[key]) ? key : 'moon';
   _medalDraftWeekKey=st.key;
   _medalSearch='';
   openModal(`<h3>⚙ 手动调整星曜章名单 <button class="x" onclick="closeModal()">✕</button></h3>
-    <div class="md-note">统计周期：<b>${st.from} 至 ${st.to}</b>（本周实时累计，每周一 00:00 自动开启新一期并更新）。点击学生即可选中或取消，每个曜章<b>不超过上限人数</b>；可取消高分同学改选其他同学，方便把奖章均匀发放给更多孩子。保存后立即更新「教师公告栏」。</div>
+    <div class="md-note">统计周期：<b>${st.from} 至 ${st.to}</b>（本周实时累计，每周一 00:00 自动开启新一期并更新）。点击学生即可选中或取消，每个曜章<b>不超过上限人数</b>；可取消高分同学改选其他同学，方便把奖章均匀发放给更多孩子。保存后立即更新「教师公告栏」。<br>
+      <b style="color:var(--red)">获章资格：本周「未交 / 未完成」累计 ≥2 次者不可获任何星曜章</b>（请假、已订正、已补作业不影响），此类学生已标红并禁止选入。</div>
     <div class="md-tabs" id="md-tabs"></div>
     <div id="md-panel"></div>
     <div class="md-actions">
@@ -4046,14 +4086,16 @@ function renderMedalRows(keepScroll){
     const sel=selSet.has(s.no);
     const v=_medalDraftScores[s.no]?_medalDraftScores[s.no][def.k]:0;
     const autoIn=autoSet.has(s.no);
+    const badN=(_medalDraftBad||{})[s.no]||0;
+    const bad=badN>=2;
     const others=MEDAL_DEFS.filter(d=>d.k!==def.k && (_medalDraft[d.k]||[]).indexOf(s.no)>=0);
-    return `<div class="md-row ${sel?'sel':''}" data-no="${s.no}" onclick="toggleMedalStudent('${def.k}',${s.no})">
-      <span class="md-check">${sel?'✓':''}</span>
+    return `<div class="md-row ${sel?'sel':''} ${bad?'no-qual':''}" data-no="${s.no}" ${bad?`title="本周未交/未完成 ${badN} 次，无获章资格"`:`onclick="toggleMedalStudent('${def.k}',${s.no})"`}>
+      <span class="md-check">${bad?'⛔':(sel?'✓':'')}</span>
       <span class="md-no">${s.no}号</span>
       <span class="md-name">${esc(s.name)}</span>
       <span class="md-grp">${esc(s.group)}</span>
       <span class="md-score ${v>0?'':'zero'}">${def.name}维度 ${v} 分</span>
-      <span class="md-flags">${autoIn?'<span class="md-flag auto">自动入选</span>':''}${others.map(d=>`<span class="md-flag other">${d.emoji}${d.name}</span>`).join('')}</span>
+      <span class="md-flags">${bad?`<span class="md-flag noqual">未交/未完成 ${badN} 次·无资格</span>`:(autoIn?'<span class="md-flag auto">自动入选</span>':'')}${others.map(d=>`<span class="md-flag other">${d.emoji}${d.name}</span>`).join('')}</span>
     </div>`;
   }).join(''):'<div class="md-empty">没有匹配的学生</div>';
   if(keepScroll) list.scrollTop=st;
@@ -4077,6 +4119,7 @@ function updateMedalEditorCounts(){
 function toggleMedalStudent(k,no){
   if(!requireTeacher() || !_medalDraft) return;
   const def=MEDAL_BY_KEY[k]; if(!def) return;
+  if((_medalDraftBad||{})[no]>=2) return toast('该生本周未交/未完成≥2次，无获章资格',1);
   const arr=_medalDraft[k]=_medalDraft[k]||[];
   const i=arr.indexOf(no);
   if(i>=0){ arr.splice(i,1); }
@@ -4113,8 +4156,9 @@ function saveMedalAdjust(){
   const auto=calcMedalAuto(info.from,info.to,scores);
   DB.weekMedals=DB.weekMedals||{};
   const manual={};
+  const bad=medalDisqualified(info.from,info.to);
   MEDAL_DEFS.forEach(def=>{
-    const arr=sortMedalNos((_medalDraft[def.k]||[]).slice(0,def.quota),scores,def.k);
+    const arr=sortMedalNos((_medalDraft[def.k]||[]).filter(n=>!bad[n]).slice(0,def.quota),scores,def.k);
     const a=arr.slice().sort((x,y)=>x-y).join(',');
     const b=(auto[def.k]||[]).slice().sort((x,y)=>x-y).join(',');
     if(a!==b) manual[def.k]=arr;
