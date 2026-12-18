@@ -220,9 +220,17 @@ a{color:inherit}
 .miss-item{border:1px solid #fecaca;background:#fff;border-radius:10px;padding:12px 14px;margin-bottom:10px}
 .miss-head{display:flex;align-items:center;gap:8px;font-size:13px;flex-wrap:wrap}
 .miss-head .date{color:var(--tx2)}
-.miss-stus{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-.miss-stu{background:#f9fafb;border:1px solid var(--bd);border-radius:8px;padding:6px 14px;font-size:13px}
-.miss-stu:hover{background:var(--green-l);border-color:#6ee7b7}
+.miss-stus{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+.miss-stu{background:#f9fafb;border:1px solid var(--bd);border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer}
+.miss-stu:hover{filter:brightness(.96);border-color:var(--green)}
+.miss-cat{margin-top:9px}
+.miss-cat-lbl{display:inline-block;min-width:66px;font-weight:700;font-size:12px}
+.miss-cat .miss-stus{display:inline-flex;margin-top:4px;vertical-align:top}
+/* 历史追踪显示方式：学号 / 学号+姓名 / 姓名 */
+.track-mode{display:inline-flex;border:1px solid var(--bd);border-radius:8px;overflow:hidden;background:#fff}
+.track-mode button{border:0;background:transparent;padding:5px 11px;font-size:12px;color:var(--tx2);cursor:pointer;line-height:1.3;white-space:nowrap}
+.track-mode button+button{border-left:1px solid var(--bd)}
+.track-mode button.cur{background:var(--red);color:#fff;font-weight:700}
 
 /* ===== 闪光 ===== */
 .show-card{background:linear-gradient(135deg,#fff7ed,#fff 60%);border:1px solid #fde68a;border-radius:14px;padding:16px;margin-bottom:18px}
@@ -590,7 +598,12 @@ body.readonly .sb-send{background:#0f766e}
 
   <div class="card" style="border-color:#fecaca;padding:0;overflow:hidden;margin-top:16px">
     <div style="background:var(--red-l);padding:12px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <span style="color:var(--red);font-weight:600">🕘 历史追踪：未交与需订正名单（全部日期）</span>
+      <span style="color:var(--red);font-weight:600">🕘 历史追踪：未完成 / 未交 / 需订正（全部日期）</span>
+      <span class="track-mode" id="track-mode" title="选择名单里如何显示学生">
+        <button type="button" data-mode="no" onclick="setTrackMode('no')">显示学号</button>
+        <button type="button" data-mode="both" onclick="setTrackMode('both')">学号+姓名</button>
+        <button type="button" data-mode="name" onclick="setTrackMode('name')">显示姓名</button>
+      </span>
       <span class="muted" id="miss-total" style="margin-left:auto;font-size:12px"></span>
     </div>
     <div style="padding:14px;max-height:520px;overflow-y:auto" id="miss-list"></div>
@@ -2106,53 +2119,73 @@ function toggleRecite(taskName){
   syncGroupBonus(date,taskName);
   saveAll(); renderReview(); toast('「'+taskName+'」已切换为'+(next?'背诵过关模式':'订正模式'));
 }
-/* 历史追踪：综合「作业登记」未交/未完成 + 「作业复盘」需订正，覆盖所有日期 */
+/* ===== 历史追踪显示方式：学号 / 学号+姓名 / 姓名（偏好持久化） ===== */
+let trackMode=(()=>{ try{ return localStorage.getItem('bdzy-track-mode-v1')||'both'; }catch(e){ return 'both'; } })();
+function setTrackMode(m){
+  trackMode=m;
+  try{ localStorage.setItem('bdzy-track-mode-v1',m); }catch(e){}
+  document.querySelectorAll('#track-mode button').forEach(b=>b.classList.toggle('cur',b.dataset.mode===m));
+  renderMiss();
+}
+function trackStuLabel(no){
+  const s=byNo(no);
+  if(!s) return pad2(no);
+  if(trackMode==='no') return pad2(no);
+  if(trackMode==='name') return esc(s.name);
+  return pad2(no)+' '+esc(s.name); // both
+}
+/* 历史追踪：以「作业登记」为准，统一出示 未完成 / 未交 / 需订正（覆盖全部日期）。
+   三类状态全部来自 DB.records（与作业登记页完全一致），不再把登记任务误当作“复盘未标记”。 */
+const MISS_KINDS=[
+  {k:'undone', label:'未完成', color:'#b91c1c', bg:'#fef2f2', tip:'点击标记已补 0分'},
+  {k:'miss',   label:'未交',   color:'#dc2626', bg:'#fef2f2', tip:'点击标记已补 0分'},
+  {k:'needfix',label:'需订正', color:'#c2410c', bg:'#fff7ed', tip:'点击标记已订正 +1分'}
+];
 function renderMiss(){
-  const missItems=[];   // 未交（来自作业登记）
-  const needItems=[];   // 需订正（来自作业复盘，未标记已订正/A+ 即视为需订正）
-  const dates=new Set([...Object.keys(DB.records||{}),...Object.keys(DB.review||{}),...Object.keys(DB.reviewTasksByDate||{})]);
-  [...dates].sort().reverse().forEach(d=>{
-    // 未交名单
+  document.querySelectorAll('#track-mode button').forEach(b=>b.classList.toggle('cur',b.dataset.mode===trackMode));
+  const items=[]; // {d,t,groups:[{k,label,color,bg,tip,list}]}
+  const cnt={undone:0,miss:0,needfix:0};
+  Object.keys(DB.records||{}).sort().reverse().forEach(d=>{
     Object.keys(DB.records[d]||{}).forEach(t=>{
-      const miss=Object.entries(DB.records[d][t]||{}).filter(([,v])=>v==='miss').map(([no])=>+no);
-      if(miss.length) missItems.push({d,t,list:miss});
-    });
-    // 需订正名单：当天存在任务，且学生未标记 已订正/A+（背诵作业另有"待过关"逻辑，不并入此名单）
-    const dayTasks=reviewTasksOf(d);
-    dayTasks.forEach(t=>{
-      if(isReciteTask(t,d)) return;
-      const done=(DB.review[d]||{})[t]||{};
-      const need=STUDENTS.filter(s=>done[s.no]===undefined).map(s=>s.no);
-      if(need.length) needItems.push({d,t,list:need});
+      const box=DB.records[d][t]||{};
+      const groups=MISS_KINDS.map(K=>({...K,list:Object.keys(box).filter(no=>box[no]===K.k).map(Number).sort((a,b)=>a-b)}))
+                             .filter(g=>g.list.length);
+      if(!groups.length) return;
+      groups.forEach(g=>cnt[g.k]+=g.list.length);
+      items.push({d,t,groups});
     });
   });
-  const missCnt=missItems.reduce((a,b)=>a+b.list.length,0);
-  const needCnt=needItems.reduce((a,b)=>a+b.list.length,0);
-  document.getElementById('miss-total').textContent='未交 '+missCnt+' 人次 · 需订正 '+needCnt+' 人次';
-  const stuChips=(no,date,t,tip)=>byNo(no)
-    ? `<span class="miss-stu" onclick="quickFix('${date}','${escA(t)}',${no})" title="${tip}">${pad2(no)} ${esc(byNo(no).name)}</span>`
-    : '';
-  const section=(title,hint,arr,color,tip)=>`
-    <div style="font-weight:700;font-size:13px;color:${color};margin:6px 0 10px">${title}
-      <span class="muted" style="font-weight:400;font-size:11px;margin-left:8px">${hint}</span></div>
-    ${arr.length? arr.slice(0,80).map(it=>`<div class="miss-item">
-        <div class="miss-head"><span class="date">${it.d}</span><span class="badge bg-blue">语文</span><b>${esc(it.t)}</b>
-          <span style="color:var(--red)">${it.list.length} 人</span></div>
-        <div class="miss-stus">${it.list.map(no=>stuChips(no,it.d,it.t,tip)).join('')||'<span class="muted" style="font-size:12px">名单已变动，请更新登记</span>'}</div>
-      </div>`).join('')
-    : '<div class="empty-tip" style="padding:14px">暂无记录，非常棒 👍</div>'}`;
-  document.getElementById('miss-list').innerHTML =
-    section('📋 历史未交名单','（点击学生可标记“已补”，不加分）',missItems,'#b91c1c','点击标记已补 0分')
-    + '<div style="height:14px"></div>'
-    + section('✏️ 历史需订正名单','（点击学生标记已订正，则不扣分）',needItems,'#c2410c','点击标记已订正 +1分');
+  document.getElementById('miss-total').textContent=
+    `未完成 ${cnt.undone} 人次 · 未交 ${cnt.miss} 人次 · 需订正 ${cnt.needfix} 人次`;
+  const html=items.map(it=>`
+    <div class="miss-item">
+      <div class="miss-head"><span class="date">${it.d}</span><span class="badge bg-blue">语文</span><b>${esc(it.t)}</b>
+        <span class="muted" style="font-size:11px;margin-left:auto">${it.groups.reduce((a,g)=>a+g.list.length,0)} 人</span></div>
+      ${it.groups.map(g=>`
+        <div class="miss-cat"><span class="miss-cat-lbl" style="color:${g.color}">${g.label} ${g.list.length}</span>
+          <span class="miss-stus">${g.list.map(no=>`<span class="miss-stu" onclick="quickFix('${it.d}','${escA(it.t)}',${no},'${g.k}')" title="${g.tip}" style="background:${g.bg};border-color:${g.color}55">${trackStuLabel(no)}</span>`).join('')}</span>
+        </div>`).join('')}
+    </div>`).join('');
+  document.getElementById('miss-list').innerHTML=html
+    ||'<div class="empty-tip" style="padding:14px">暂无未完成 / 未交 / 需订正记录，非常棒 👍</div>';
 }
-function quickFix(date,task,no){
+/* kind: undone/miss → 已补 0分；needfix → 已订正 +1分；省略 kind（旧调用）→ 复盘完成结算 */
+function quickFix(date,task,no,kind){
   if(!requireTeacher()) return;
-  DB.review[date]=DB.review[date]||{}; DB.review[date][task]=DB.review[date][task]||{};
+  DB.records[date]=DB.records[date]||{}; DB.records[date][task]=DB.records[date][task]||{};
+  if(kind==='undone'||kind==='miss'){
+    DB.records[date][task][no]='bu'; // 已补，0分，且从追踪清单移除
+    saveAll(); renderRecord(); renderReview(); renderStats();
+    toast(byNo(no).name+' 已标记已补 0分');
+    return;
+  }
   const isR=isReciteTask(task,date);
+  DB.review[date]=DB.review[date]||{}; DB.review[date][task]=DB.review[date][task]||{};
   DB.review[date][task][no]=isR?'passed':'fixed';
+  if(kind==='needfix') DB.records[date][task][no]='fixed'; // 同步清除登记侧"需订正"，使其移出追踪清单
   const bonusChanged=syncGroupBonus(date,task);
-  saveAll(); renderReview(); renderStats(); toast(byNo(no).name+(isR?' 已标记已过关 +2分':' 已标记订正 +1分')+(bonusChanged?' · 全组完成已结算':''));
+  saveAll(); renderRecord(); renderReview(); renderStats();
+  toast(byNo(no).name+(isR?' 已标记已过关 +2分':' 已标记订正 +1分')+(bonusChanged?' · 全组完成已结算':''));
 }
 function exportReview(){
   const date=document.getElementById('review-date').value||todayStr();
