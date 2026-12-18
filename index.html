@@ -126,8 +126,8 @@ a{color:inherit}
 .task-head{padding:12px 14px 8px}
 .task-head .t{font-weight:700;font-size:15px}
 .task-head .t .subj{background:var(--blue);color:#fff;font-size:11px;padding:2px 7px;border-radius:5px;margin-right:6px;vertical-align:2px}
-.task-stats{display:flex;border-top:1px solid var(--bd);font-size:12px}
-.task-stats>div{flex:1;padding:8px 14px;color:var(--tx2)}
+.task-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));border-top:1px solid var(--bd);font-size:12px}
+.task-stats>div{padding:8px 4px;color:var(--tx2);text-align:center;white-space:nowrap}
 .task-stats b{color:var(--tx)}
 .group-block{border-top:1px solid var(--bd);padding:10px 14px}
 .group-name{font-weight:600;font-size:13px;margin-bottom:8px;display:flex;align-items:center;gap:6px}
@@ -1713,18 +1713,18 @@ function renderRecord(){
         <div style="text-align:right;font-size:12px;color:var(--tx2)"><b>${finished} / ${total}</b> (${Math.round(finished/total*100)}%)</div>
         <div class="bar"><i style="width:${finished/total*100}%"></i></div>
       </div>
-      <div class="task-stats" style="flex-wrap:wrap">
-        <div style="flex:1;min-width:64px">已交 <b style="color:#059669">${done}</b></div>
-        <div style="flex:1;min-width:64px">A+ <b style="color:#7c3aed">${aplus}</b></div>
-        <div style="flex:1;min-width:64px">已订正 <b style="color:#2563eb">${fixed}</b></div>
-        <div style="flex:1;min-width:64px">未交 <b style="color:#dc2626">${miss}</b></div>
-        <div style="flex:1;min-width:64px">未完成 <b style="color:#b91c1c">${undone}</b></div>
-        <div style="flex:1;min-width:64px">已补 <b style="color:#d97706">${bu}</b></div>
-        <div style="flex:1;min-width:64px">需订正 <b style="color:#f43f5e">${needfix}</b></div>
-        <div style="flex:1;min-width:64px">请假 <b style="color:#64748b">${leave}</b></div>
-        <div style="flex:1;min-width:64px">已过关 <b style="color:#0d9488">${passed}</b></div>
-        <div style="flex:1;min-width:64px">未过关 <b style="color:#db2777">${failed}</b></div>
-        <div style="flex:1;min-width:64px">需流畅 <b style="color:#65a30d">${fluency}</b></div>
+      <div class="task-stats">
+        <div>已交 <b style="color:#059669">${done}</b></div>
+        <div>A+ <b style="color:#7c3aed">${aplus}</b></div>
+        <div>已订正 <b style="color:#2563eb">${fixed}</b></div>
+        <div>未交 <b style="color:#dc2626">${miss}</b></div>
+        <div>未完成 <b style="color:#b91c1c">${undone}</b></div>
+        <div>已补 <b style="color:#d97706">${bu}</b></div>
+        <div>需订正 <b style="color:#f43f5e">${needfix}</b></div>
+        <div>请假 <b style="color:#64748b">${leave}</b></div>
+        <div>已过关 <b style="color:#0d9488">${passed}</b></div>
+        <div>未过关 <b style="color:#db2777">${failed}</b></div>
+        <div>需流畅 <b style="color:#65a30d">${fluency}</b></div>
       </div>
       <div class="task-tools">
         <button class="mini-btn" data-act="markAll" data-ti="${ti}" data-st="done">全部已交</button>
@@ -2528,7 +2528,8 @@ function renderStats(){
 const AWARD_REASONS=[
   {name:'积极思考',v:1},{name:'作业优秀',v:2},{name:'识字能手',v:1},
   {name:'阅读先锋',v:5},{name:'小组协作',v:1},{name:'专注听讲',v:1},{name:'坐姿端正',v:1},
-  {name:'课堂表现',v:1},{name:'作业完成',v:1},{name:'品行礼仪',v:1},{name:'书法才艺',v:2},{name:'创新比赛',v:2}
+  {name:'课堂表现',v:1},{name:'作业完成',v:1},{name:'品行礼仪',v:1},{name:'书法才艺',v:2},{name:'创新比赛',v:2},
+  {name:'书写工整',v:1}
 ];
 function reasonOptions(){
   return AWARD_REASONS.map(a=>`<option value="${escA(a.name)}" data-v="${a.v}">${esc(a.name)}（${a.v>0?'+':''}${a.v}分）</option>`).join('');
@@ -2622,7 +2623,8 @@ const QUICK_AWARDS=[
   {name:'阅读先锋',v:5},
   {name:'小组协作',v:1},
   {name:'专注听讲',v:1},
-  {name:'坐姿端正',v:1}
+  {name:'坐姿端正',v:1},
+  {name:'书写工整',v:1}
 ];
 let _qaStuSel=new Set();
 function initQuickAward(){
