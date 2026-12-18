@@ -96,14 +96,14 @@ a{color:inherit}
 /* ===== 作业登记 ===== */
 .date-row{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 .legend{display:flex;gap:8px;align-items:center;font-size:13px;flex-wrap:wrap}
-/* 多项作业横向并列：可左右滑动，一屏展示多项 */
+/* 多项作业横向并列：宽屏尽量平分铺满一屏，窄屏才左右滑动 */
 .task-cols{display:flex;gap:14px;align-items:flex-start;overflow-x:auto;padding:2px 2px 14px;scroll-snap-type:x proximity}
 .task-cols::-webkit-scrollbar{height:9px}
 .task-cols::-webkit-scrollbar-track{background:#f1f5f9;border-radius:8px}
 .task-cols::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:8px}
 .task-cols::-webkit-scrollbar-thumb:hover{background:#94a3b8}
-/* 卡片随任务数均匀撑满：任务少时各占一份铺满整行，任务多时保持最小宽度并横向滚动 */
-.task-card{background:#fff;border:1px solid var(--bd);border-radius:12px;overflow:hidden;flex:1 0 clamp(260px,27vw,380px);scroll-snap-align:start}
+/* 卡片宽度自适应：可收缩以在宽屏/中屏一屏内完整显示所有任务，只有放不下时才横向滚动 */
+.task-card{background:#fff;border:1px solid var(--bd);border-radius:12px;overflow:hidden;flex:1 1 clamp(180px,30vw,380px);min-width:180px;scroll-snap-align:start}
 /* 顶部提交情况统计 */
 .rec-summary{margin:12px 0 6px}
 .rs-card{padding:16px 18px}
