@@ -402,6 +402,13 @@ tr.rank-top td{background:#fffdf5}
 .wm-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
 .wm-actions .btn{padding:5px 10px;font-size:12px}
 .wm-edit-link{margin-left:6px;color:var(--blue);font-size:11px;text-decoration:none;cursor:pointer}
+.wm-weekbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:7px 9px;margin-bottom:9px;font-size:12px}
+.wm-weekbar .wm-wb-label{font-weight:700;color:#475569;white-space:nowrap}
+.wm-weekbar select{font-size:12px;padding:4px 8px;border:1px solid var(--bd);border-radius:6px;background:#fff;color:var(--tx);max-width:100%}
+.wm-weekbar .wm-back{padding:3px 9px;font-size:12px}
+.wm-hist-tag{background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;border-radius:4px;padding:1px 6px;font-size:10px;white-space:nowrap}
+.wm-arch-tag{background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;border-radius:4px;padding:1px 6px;font-size:10px;white-space:nowrap}
+.wm-hist-note{background:#eef2ff;border:1px solid #c7d2fe;border-radius:7px;padding:6px 9px;font-size:11px;color:#3730a3;line-height:1.6;margin-bottom:9px}
 
 /* 星曜章手动调整弹窗 */
 .modal-box.medal-modal{width:780px;max-width:95vw}
@@ -944,7 +951,7 @@ function defaultDB(){
     points:{},      // points[no] = [{d,v,why}]
     groupPoints:{}, // groupPoints[group] = [{d,v,why}]
     groupBonus:{},  // groupBonus['date|task|group'] = true（全组完成奖励已发放标记）
-    weekMedals:{},  // weekMedals['周一日期'] = {key,from,to,manual:{月/火/日/水/土:[学号]},manualAt}（星曜章手动调整）
+    weekMedals:{},  // weekMedals['周一日期'] = {key,from,to,manual:{月/火/日/水/土:[学号]},manualAt,snapshot:{winners,scores,bad,manualFlags,at,closed}}（星曜章手动调整+历史归档快照）
     notices:[{id:1,text:"【欢迎使用教师反馈版面】这里会实时发布班级语文学习动态：作业完成情况、背诵进度、书写表现与阶段小结，请家长常来看看。",author:"班主任",date:todayStr()}],
     msgs:[],
     undoLog:[],     // undoLog[] = {op,ts,kind,desc,entries:[{bucket,key,d,v,why}]} 手动/快捷加分撤销记录
@@ -1024,14 +1031,26 @@ function mergeDBLocal(cloud, local){
   out.weekMedals=mergeWeekMedalMaps(out.weekMedals, local.weekMedals);
   return out;
 }
-/* 星曜章手动名单合并：同一周取 manualAt 较新的记录 */
+/* 星曜章名单合并：同一周分别合并「手动调整(manual)」与「历史快照(snapshot)」，
+   各自取时间戳较新的一份，二者互不影响，避免云同步/重连时任一方覆盖丢失历史归档 */
 function mergeWeekMedalMaps(base, other){
   const out=Object.assign({}, base||{});
   Object.keys(other||{}).forEach(k=>{
     const o=other[k]; if(!o||typeof o!=='object') return;
     const c=out[k];
-    if(!c){ out[k]=o; return; }
-    if((o.manualAt||0) > (c.manualAt||0)) out[k]=o;
+    if(!c){ out[k]=Object.assign({},o); return; }
+    const merged=Object.assign({},c);
+    // 手动名单：取 manualAt 较新
+    if((o.manualAt||0) > (c.manualAt||0)){
+      if(o.manual) merged.manual=o.manual;
+      merged.manualAt=o.manualAt;
+    }
+    // 历史快照：取 snapshot.at 较新（快照不参与 manualAt 比较，独立保留）
+    const os=o.snapshot, cs=c.snapshot;
+    if(os && (!cs || (os.at||0) > (cs.at||0))) merged.snapshot=os;
+    if((o.from||'') > (merged.from||'')) merged.from=o.from;
+    if((o.to||'')   > (merged.to||''))   merged.to=o.to;
+    out[k]=merged;
   });
   return out;
 }
@@ -3902,6 +3921,7 @@ const MEDAL_DEFS=[
 const MEDAL_BY_KEY={}; MEDAL_DEFS.forEach(d=>MEDAL_BY_KEY[d.k]=d);
 let _medalDraft=null, _medalDraftAuto=null, _medalDraftScores=null, _medalDraftKey='moon', _medalSearch='', _medalDraftWeekKey='', _medalDraftBad={};
 let _weekMedalTimer=null, _medalWeekSeen='';
+let medalViewWeek='';   // ''=本周实时；否则为正在回看的历史周（周一日期 key）
 
 function ymdToDate(s){
   const p=String(s||'').split('-').map(Number);
@@ -3915,6 +3935,52 @@ function medalWeekInfo(now){
   const wd=(base.getDay()+6)%7;   // 周一=0
   const mon=new Date(base.getFullYear(),base.getMonth(),base.getDate()-wd);
   return {key:fmtDate(mon), from:fmtDate(mon), to:fmtDate(base)};
+}
+/* 历史周查询辅助：给定周一 key，取该周周日 23:59:59（用于计算整周完整名单） */
+function medalWeekSunday(key){
+  const mon=ymdToDate(key);
+  return new Date(mon.getFullYear(),mon.getMonth(),mon.getDate()+6,23,59,59);
+}
+/* 收集所有「有数据或有过名单」的周 key（周一日期），供历史回看下拉选择 */
+function medalAllWeekKeys(){
+  const keys=new Set([medalWeekInfo().key]);   // 至少含本周
+  const addDate=s=>{ if(!s||!/^\d{4}-\d{2}-\d{2}/.test(s)) return; keys.add(medalWeekInfo(ymdToDate(s)).key); };
+  ['points','groupPoints'].forEach(b=>{ Object.keys(DB[b]||{}).forEach(id=>{ (DB[b][id]||[]).forEach(x=>addDate(x&&x.d)); }); });
+  Object.keys(DB.records||{}).forEach(addDate);
+  Object.keys(DB.review||{}).forEach(addDate);
+  Object.keys(DB.tasksByDate||{}).forEach(addDate);
+  (DB.shines||[]).forEach(x=>addDate(x&&x.date));
+  (DB.msgs||[]).forEach(x=>addDate(x&&(x.d||x.date)));
+  Object.keys(DB.weekMedals||{}).forEach(addDate);
+  return [...keys].sort().reverse();
+}
+/* 冻结某一周的名单快照到 DB.weekMedals[key].snapshot（不改历史评分数据本身） */
+function archiveMedalWeek(key, st){
+  if(!key || !st || !st.winners) return false;
+  try{
+    DB.weekMedals=DB.weekMedals||{};
+    const rec=DB.weekMedals[key]||{key:key,from:st.from,to:st.to};
+    const snap={winners:st.winners, scores:st.scores||{}, bad:st.bad||{}, manualFlags:st.manualFlags||{}, at:Date.now(), closed:true};
+    if(rec.snapshot && JSON.stringify(rec.snapshot.winners)===JSON.stringify(snap.winners)
+       && JSON.stringify(rec.snapshot.scores)===JSON.stringify(snap.scores)) return false;  // 内容未变，避免无谓写入
+    rec.snapshot=snap; rec.from=st.from||rec.from; rec.to=st.to||rec.to;
+    DB.weekMedals[key]=rec;
+    return true;
+  }catch(e){ return false; }
+}
+/* 计算「历史周」完整名单：优先读已归档快照，无快照则按整周重算并自动补档 */
+function getMedalHistoryState(key){
+  const cur=medalWeekInfo().key;
+  if(key===cur) return Object.assign({archived:false,isCurrent:true}, getMedalWeekState());
+  const rec=(DB.weekMedals||{})[key]||{};
+  if(rec.snapshot && rec.snapshot.winners){
+    const sp=rec.snapshot;
+    return {key:key, from:rec.from||key, to:rec.to||key, winners:sp.winners,
+      scores:sp.scores||{}, bad:sp.bad||{}, manualFlags:sp.manualFlags||{}, archived:true, isCurrent:false};
+  }
+  const st=getMedalWeekState(medalWeekSunday(key));
+  if(archiveMedalWeek(key, st)){ try{ saveAll(); }catch(e){} }
+  return Object.assign({archived:false,isCurrent:false}, st);
 }
 /* 取手动加减分的事由（去掉开头的🌟等符号与后面的备注） */
 function medalPointReason(p){
@@ -4046,8 +4112,14 @@ function medalMd(ymd){
   return p.length===3 ? (+p[1])+'月'+(+p[2])+'日' : String(ymd||'');
 }
 function weekMedalBulletinHTML(now){
-  const st=getMedalWeekState(now);
+  const curKey=medalWeekInfo().key;
+  // now 参数保留给历史回归测试；正常渲染按 medalViewWeek 决定本周/历史周
+  let st, isHistory;
+  if(now){ st=getMedalWeekState(now); isHistory=false; }
+  else if(medalViewWeek && medalViewWeek!==curKey){ st=getMedalHistoryState(medalViewWeek); isHistory=true; }
+  else{ st=getMedalWeekState(); isHistory=false; }
   const anyManual=MEDAL_DEFS.some(def=>st.manualFlags[def.k]);
+  const badgeWord=isHistory?'历史名单':'本周星曜章实时名单';
   const cards=MEDAL_DEFS.map(def=>{
     const arr=st.winners[def.k]||[];
     const rows=arr.map((no,i)=>{
@@ -4058,23 +4130,41 @@ function weekMedalBulletinHTML(now){
     return `<div class="wm-medal" data-medal="${def.k}">
       <div class="wm-medal-head"><span class="wm-ico">${def.emoji}</span><b>【${def.full}（上限${def.quota}枚）】</b>
         ${st.manualFlags[def.k]?'<span class="wm-manual-tag">已手动调整</span>':''}
-        ${isTeacher()?`<button type="button" class="wm-edit-link" style="background:none;border:none;padding:0" onclick="openMedalAdjust('${def.k}')">调整</button>`:''}
+        ${(!isTeacher()||isHistory)?'':`<button type="button" class="wm-edit-link" style="background:none;border:none;padding:0" onclick="openMedalAdjust('${def.k}')">调整</button>`}
         <span class="wm-count">${arr.length}/${def.quota} 人</span>
       </div>
       ${rows?`<ol>${rows}</ol>`:'<div class="wm-none">本周暂无符合积分条件的同学</div>'}
     </div>`;
   }).join('');
+  // 历史回看周选择器
+  const weeks=medalAllWeekKeys();
+  const selKey=isHistory?st.key:curKey;
+  const opts=`<option value="">📅 本周实时名单</option>`+weeks.filter(w=>w!==curKey).map(w=>
+    `<option value="${w}" ${w===selKey?'selected':''}>🗂 ${medalMd(w)} 起 · 历史名单</option>`).join('');
+  const weekBar=`<div class="wm-weekbar"><span class="wm-wb-label">🕘 历史回看</span>
+    <select onchange="onMedalWeekView(this.value)">${opts}</select>
+    ${isHistory?'<button class="btn wm-back" onclick="onMedalWeekView(\'\')">↩ 返回本周</button>':''}
+  </div>`;
+  const histNote=isHistory?`<div class="wm-hist-note">🗂 正在查看 <b>${st.from} 至 ${st.to}</b> 的历史名单（${st.archived?'已归档快照':'按整周数据重算'}），仅供查看，不影响当前周。${isTeacher()?'如需修改本周名单，请返回本周实时后调整。':''}</div>`:'';
   return `<div class="wm-post" id="week-medal-post">
-    <div class="wm-post-head"><span class="wm-badge">星曜章 · 语文</span><span class="wm-post-title">${st.key} 本周星曜章实时名单</span></div>
+    <div class="wm-post-head"><span class="wm-badge">星曜章 · 语文</span><span class="wm-post-title">${st.key} ${badgeWord}</span>
+      ${isHistory?'<span class="wm-hist-tag">历史回看</span>':''}${st.archived?'<span class="wm-arch-tag">已归档</span>':''}</div>
     <div class="wm-post-time"><span>🗓 每周一 00:00 开启新一期并自动更新</span><span>· 统计 ${st.from} 至 ${st.to}</span>${anyManual?'<span class="wm-manual-tag">含手动调整</span>':''}</div>
+    ${weekBar}
+    ${histNote}
     <div class="wm-rule-tip">📌 获章条件：本周「未交 / 未完成」累计 ≥2 次者不予授章（请假、已订正、已补作业不影响）。${st.bad&&Object.keys(st.bad).length?`本周 <b>${Object.keys(st.bad).length}</b> 人暂不具备资格。`:'本周全员具备参评资格。'}</div>
-    <div class="wm-hello">🌙 🔥 ☀️ 💧 ⛰️ 本周星曜章实时名单（${medalMd(st.from)}—${medalMd(st.to)}）来啦！</div>
+    <div class="wm-hello">🌙 🔥 ☀️ 💧 ⛰️ 星曜章名单（${medalMd(st.from)}—${medalMd(st.to)}）来啦！</div>
     ${cards}
     <div class="wm-actions">
-      ${isTeacher()?'<button class="btn btn-blue" onclick="openMedalAdjust()">⚙ 手动调整名单</button>':''}
+      ${(!isTeacher()||isHistory)?'':'<button class="btn btn-blue" onclick="openMedalAdjust()">⚙ 手动调整名单</button>'}
       <button class="btn" onclick="renderAnnouncements()">🔄 刷新名单</button>
     </div>
   </div>`;
+}
+/* 切换星曜章回看的周：''=回到本周实时 */
+function onMedalWeekView(key){
+  medalViewWeek=key||'';
+  renderAnnouncements();
 }
 
 /* ---------- 手动调整弹窗 ---------- */
@@ -4234,6 +4324,12 @@ function saveMedalAdjust(){
 function medalWeekRefreshCheck(force){
   const key=medalWeekInfo().key;
   if(!force && key===_medalWeekSeen) return;
+  // 进入新一期前，先把刚结束那一周的最终名单冻结归档，确保更新后仍可查询
+  if(_medalWeekSeen && _medalWeekSeen!==key){
+    const prevKey=_medalWeekSeen;
+    const prevSt=getMedalWeekState(medalWeekSunday(prevKey));
+    if(archiveMedalWeek(prevKey, prevSt)){ try{ saveAll(); }catch(e){} }
+  }
   _medalWeekSeen=key;
   const el=document.getElementById('ann-list'); if(el) renderAnnouncements();
 }
