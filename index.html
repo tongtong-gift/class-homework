@@ -885,6 +885,29 @@ function allTaskNames(){
   Object.values(DB.tasksByDate).forEach(a=>(a||[]).forEach(t=>set.add(t)));
   return [...set];
 }
+/* 任务定义对账：凡 records/review 里已有学生状态、但任务定义里缺名的，自动补回。
+   多端合并时任务定义按天整段覆盖、状态按任务合并，可能出现“有记录却看不到任务卡片”的情况；
+   此函数幂等，只补不删，不触碰任何学生状态。返回补回的任务数。 */
+function reconcileTaskDefs(){
+  let changed=0;
+  DB.tasksByDate=DB.tasksByDate||{};
+  /* 作业登记：按 records[date][task] 补 tasksByDate[date] */
+  Object.keys(DB.records||{}).forEach(d=>{
+    const arr=DB.tasksByDate[d]||(DB.tasksByDate[d]=[]);
+    Object.keys(DB.records[d]||{}).forEach(t=>{
+      if(arr.indexOf(t)<0){ arr.push(t); changed++; }
+    });
+  });
+  /* 作业复盘：自定义复盘任务列表若缺 review 里已有任务，补回；无自定义列表则跟随登记任务（上面已覆盖） */
+  DB.reviewTasksByDate=DB.reviewTasksByDate||{};
+  Object.keys(DB.review||{}).forEach(d=>{
+    const custom=DB.reviewTasksByDate[d];
+    if(Array.isArray(custom)&&custom.length){
+      Object.keys(DB.review[d]||{}).forEach(t=>{ if(custom.indexOf(t)<0){ custom.push(t); changed++; } });
+    }
+  });
+  return changed;
+}
 
 /* 把分组映射到学生对象上：s.group / s.isLeader */
 function applyGroups(){
@@ -1215,8 +1238,8 @@ async function cloudPull(silent){
       localStorage.setItem(STORE_G,JSON.stringify(GROUP_DEF));
       localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
       /* 云端合并后对账闪光/留言积分：缺失的补上、重复/过期的清掉，再推回云端 */
-      const _fxShine=reconcileShinePoints(), _fxMsg=reconcileMessagePoints(), _fxBonus=reconcileGroupBonus();
-      if(_fxShine||_fxMsg||_fxBonus){
+      const _fxShine=reconcileShinePoints(), _fxMsg=reconcileMessagePoints(), _fxBonus=reconcileGroupBonus(), _fxTask=reconcileTaskDefs();
+      if(_fxShine||_fxMsg||_fxBonus||_fxTask){
         bumpRev();
         localStorage.setItem(STORE_D,JSON.stringify(DB));
         cloudPush();
@@ -1361,7 +1384,7 @@ function doImportLocal(input){
         DB=normalizeDB(p.DB);
         if(Array.isArray(p.GROUP_DEF)&&p.GROUP_DEF.length) GROUP_DEF=p.GROUP_DEF;
         if(Array.isArray(p.STUDENTS)&&p.STUDENTS.length) STUDENTS=p.STUDENTS;
-        reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus();
+        reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs();
         saveAll(); renderAll(); toast('数据已导入并同步');
       });
     }catch(e){ toast('导入失败：'+(e.message||'无法解析'),1); }
@@ -1373,7 +1396,7 @@ function restoreBackup(){
   if(!b){ toast('没有找到自动备份',1); return; }
   const at=localStorage.getItem('bdzy-db-backup-at')||'未知时间';
   confirmBox('将恢复到 '+at+' 的自动备份（覆盖当前数据），确定继续？',()=>{
-    try{ DB=normalizeDB(JSON.parse(b)); reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); saveAll(); renderAll(); toast('已从自动备份恢复'); }
+    try{ DB=normalizeDB(JSON.parse(b)); reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs(); saveAll(); renderAll(); toast('已从自动备份恢复'); }
     catch(e){ toast('备份损坏，无法恢复',1); }
   });
 }
@@ -3163,7 +3186,7 @@ function resetAll(){
   confirmBox('清空所有作业登记、订正记录与加减分？学生、分组、任务与留言会保留。', function(){
     const tb=DB.tasksByDate, n=DB.notices, m=DB.msgs, sh=DB.shines;
     DB=defaultDB(); DB.tasksByDate=tb; DB.notices=n; DB.msgs=m;     DB.shines=sh;
-    reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus();
+    reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs();
     saveAll(); renderAll(); toast('已清空所有登记记录');
   });
 }
@@ -4539,8 +4562,8 @@ if(applyParentToken()){ /* 已切换为家长身份 */ }
 
 /* 启动对账：仅对已存在的本机数据补记历史闪光/留言积分（幂等不重复；全新设备等云端数据回来后再对账） */
 if(_LOCAL_DB_RAW){
-  const _bootShine=reconcileShinePoints(), _bootMsg=reconcileMessagePoints(), _bootBonus=reconcileGroupBonus();
-  if(_bootShine||_bootMsg||_bootBonus){
+  const _bootShine=reconcileShinePoints(), _bootMsg=reconcileMessagePoints(), _bootBonus=reconcileGroupBonus(), _bootTask=reconcileTaskDefs();
+  if(_bootShine||_bootMsg||_bootBonus||_bootTask){
     bumpRev();
     try{ localStorage.setItem(STORE_D, JSON.stringify(DB)); }catch(e){}
   }
