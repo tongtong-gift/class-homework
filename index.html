@@ -1754,6 +1754,33 @@ function isReciteTask(name,date){
      避免把订正用途的「听写本」误判为过关类 */
   return /背诵|默写|过关|流利|流利度/.test(name||'');
 }
+/* 复盘显示值：默写/背诵类作业若复盘未手动标记，则镜像「作业登记」里该生的状态，
+   保证两个版块逐生显示一致；老师在复盘的二次标记仍以 DB.review 为准，且不改动登记数据。 */
+function effectiveReviewValue(date,task,no,isRecite){
+  const rv=(((DB.review||{})[date]||{})[task]||{})[no];
+  if(rv!==undefined && rv!=='') return rv;
+  if(!isRecite) return undefined;
+  return (((DB.records||{})[date]||{})[task]||{})[no];
+}
+/* 把任意登记/复盘状态值映射为复盘 chip 的标签与样式（含 A+/已交/请假等登记态） */
+function rvChipStyle(v,isRecite){
+  if(v===undefined||v===null||v===''||v==='pending') return {cls:'st-pending',lab:isRecite?'待过关':'需订正'};
+  if(v==='passed') return {cls:'st-passed',lab:'已过关'};
+  if(v==='failed')  return {cls:'st-failed', lab:'未过关'};
+  if(v==='fluency') return {cls:'st-fluency',lab:'需流畅'};
+  if(v==='aplus'||(v&&typeof v==='object')) return {cls:'st-aplus',lab:'A+'};
+  if(v==='fixed') return {cls:'st-fixed',lab:'已订正'};
+  if(v==='done')  return {cls:'st-done', lab:'已交'};
+  if(v==='bu')    return {cls:'st-late', lab:'已补'};
+  if(v==='miss')  return {cls:'st-miss', lab:'未交'};
+  if(v==='undone')return {cls:'st-undone',lab:'未完成'};
+  if(v==='leave') return {cls:'st-leave', lab:'请假'};
+  return {cls:isRecite?'st-pending':'st-needfix',lab:isRecite?'待过关':'需订正'};
+}
+/* 完成口径：已交/已订正/A+/已过关/需流畅算完成（与作业登记一致），未过关/待过关不算 */
+function rvIsDone(v){
+  return v==='done'||v==='fixed'||v==='aplus'||v==='passed'||v==='fluency'||(v&&typeof v==='object');
+}
 const ST = k => STATUS.find(s=>s.k===k) || {k:'',label:'点击登记',v:0,color:'#cbd5e1',cls:''};
 
 /* =========================================================
@@ -1992,43 +2019,35 @@ function renderReview(){
     const custom=hasCustomReviewTasks(date);
     body.innerHTML=dayTasks.map(t=>{
       const day=(DB.review[date]||{})[t]||{};
-      const r=rec[t]||{};
-      const vals=Object.values(r);
+      const isRecite=isReciteTask(t,date);
+      /* 默写/背诵类：复盘未手动标记的学生镜像「作业登记」状态，保证逐生显示与登记一致 */
+      const eff={};
+      STUDENTS.forEach(s=>{ const v=effectiveReviewValue(date,t,s.no,isRecite); if(v!==undefined&&v!=='') eff[s.no]=v; });
+      const box=isRecite?eff:day;
+      const vals=Object.values(box);
       const cnt=k=>vals.filter(v=>v===k).length;
       const isFixed=v=>v==='fixed'||(v&&typeof v==='object');
-      const fixed=Object.values(day).filter(isFixed).length;
-      const aplus=Object.values(day).filter(v=>v&&typeof v==='object').length;
+      const fixed=vals.filter(isFixed).length;
+      const aplus=vals.filter(v=>v==='aplus'||(v&&typeof v==='object')).length;
       const need=STUDENTS.length-fixed-aplus;
-      const isRecite=isReciteTask(t,date);
-      // 背诵三态统计
-      const passed=Object.values(day).filter(v=>v==='passed').length;
-      const failed=Object.values(day).filter(v=>v==='failed').length;
-      const fluency=Object.values(day).filter(v=>v==='fluency').length;
-      const reciteDone=passed+failed+fluency;
+      // 背诵三态统计 + 镜像登记后的完成口径
+      const passed=cnt('passed'), failed=cnt('failed'), fluency=cnt('fluency');
+      const reciteDone=vals.filter(rvIsDone).length;
       // 登记状态：汇总当天全部登记任务（自定义复盘任务也能正确反映当天登记情况）
       const allRec={};
-      Object.values(rec).forEach(box=>Object.entries(box||{}).forEach(([no,v])=>{ allRec[no]=v; }));
+      Object.values(rec).forEach(regBox=>Object.entries(regBox||{}).forEach(([no,v])=>{ allRec[no]=v; }));
       const aVal=Object.values(allRec);
       const aCnt=k=>aVal.filter(v=>v===k).length;
       const sDone=aCnt('done'), sAplus=aCnt('aplus'), sMiss=aCnt('miss'), sUndone=aCnt('undone'), sBu=aCnt('bu'), sNeed=aCnt('needfix'), sLeave=aCnt('leave');
       const sPassed=aCnt('passed'), sFailed=aCnt('failed'), sFluency=aCnt('fluency');
       const rate=Math.round((isRecite?reciteDone:fixed+aplus)/STUDENTS.length*100);
-      const doneLabel=isRecite?'过关':'订正';
-      // 学生 chip 的背诵/订正分支
+      const doneLabel=isRecite?'完成':'订正';
+      // 学生 chip：统一按有效状态显示（默写/背诵类镜像登记；点击仍可手动改复盘态）
       const chipHtml=s=>{
-        const rv=day[s.no];
-        if(isRecite){
-          const cls=rv==='passed'?'st-passed':rv==='failed'?'st-failed':rv==='fluency'?'st-fluency':'st-pending';
-          const lab=rv==='passed'?'已过关':rv==='failed'?'未过关':rv==='fluency'?'需流畅':'待过关';
-          return `<div class="stu-chip rv-chip ${cls}" data-review-task="${escA(t)}" data-review-no="${s.no}" title="点击选择：待过关 / 已过关 +2 / 未过关 -1 / 需流畅 +1">
-            <span class="st">${lab}</span><span class="no">${s.no}</span><span class="nm">${esc(s.name)}</span></div>`;
-        }
-        const isF=rv==='fixed';
-        const plus=(rv&&typeof rv==='object')?(+rv.aplus||0):0;
-        const cls=isF?'st-fixed':plus?'st-aplus':'st-needfix';
-        const lab=isF?'已订正':plus?('A+'+(plus!==2?' +'+plus:'')):'需订正';
-        return `<div class="stu-chip rv-chip ${cls}" data-review-task="${escA(t)}" data-review-no="${s.no}" title="点击选择：需订正 / 已订正 +1 / A+ +2">
-          <span class="st">${lab}</span><span class="no">${s.no}</span><span class="nm">${esc(s.name)}</span></div>`;
+        const info=rvChipStyle(eff[s.no],isRecite);
+        const tip=isRecite?'点击选择：待过关 / 已过关 +2 / 需流畅 +1 / 未过关 -1（登记 A+ 等状态以登记为准）':'点击选择：需订正 / 已订正 +1 / A+ +2';
+        return `<div class="stu-chip rv-chip ${info.cls}" data-review-task="${escA(t)}" data-review-no="${s.no}" title="${tip}">
+          <span class="st">${info.lab}</span><span class="no">${s.no}</span><span class="nm">${esc(s.name)}</span></div>`;
       };
       return `<div class="card rv-card" style="margin-bottom:16px;padding:0;overflow:hidden">
         <div class="rv-head">
@@ -2042,7 +2061,7 @@ function renderReview(){
           <div class="rv-tools">
             <span class="muted" style="font-size:12px">${doneLabel} ${isRecite?reciteDone:fixed+aplus}/${STUDENTS.length}（${rate}%）</span>
             ${isRecite
-              ? `${passed?`<span class="badge" style="background:#ccfbf1;color:#0f766e">已过关 ${passed}</span>`:''}${failed?`<span class="badge" style="background:#fce7f3;color:#be185d">未过关 ${failed}</span>`:''}${fluency?`<span class="badge" style="background:#ecfccb;color:#4d7c0f">需流畅 ${fluency}</span>`:''}`
+              ? `${passed?`<span class="badge" style="background:#ccfbf1;color:#0f766e">已过关 ${passed}</span>`:''}${failed?`<span class="badge" style="background:#fce7f3;color:#be185d">未过关 ${failed}</span>`:''}${fluency?`<span class="badge" style="background:#ecfccb;color:#4d7c0f">需流畅 ${fluency}</span>`:''}${aplus?`<span class="badge" style="background:#f5f3ff;color:#7c3aed">A+ ${aplus}</span>`:''}`
               :(aplus?`<span class="badge" style="background:#f5f3ff;color:#7c3aed">A+ ${aplus}</span>`:'')}
             ${isRecite
               ? `<button class="mini-btn" data-act="reviewAll" data-task="${escA(t)}" data-val="passed" title="全员已过关">✔ 全部已过关</button>
@@ -2056,7 +2075,7 @@ function renderReview(){
         <div class="rv-reg">📋 作业登记实时状态：已交 <b style="color:#059669">${sDone}</b> · A+ <b style="color:#7c3aed">${sAplus}</b> · 未交 <b style="color:#dc2626">${sMiss}</b> · 未完成 <b style="color:#b91c1c">${sUndone}</b> · 已补 <b style="color:#d97706">${sBu}</b> · 请假 <b style="color:#64748b">${sLeave}</b>${isRecite?` · 已过关 <b style="color:#0d9488">${sPassed}</b> · 未过关 <b style="color:#db2777">${sFailed}</b> · 需流畅 <b style="color:#65a30d">${sFluency}</b>`:''}</div>
         <div class="rv-groups">
           ${groupsNow().map(g=>{
-            const doneInGrp=g.members.filter(m=>{const v=day[m.no];return isRecite?(v==='passed'||v==='failed'||v==='fluency'):(v==='fixed'||(v&&typeof v==='object'));}).length;
+            const doneInGrp=g.members.filter(m=>{const v=eff[m.no];return isRecite?rvIsDone(v):(v==='fixed'||(v&&typeof v==='object'));}).length;
             const allDone=isGroupAllDone(date,t,g);
             return `<div class="rv-group${allDone?' all-done':''}">
               <div class="rv-gname">
@@ -2135,22 +2154,27 @@ function pickReview2(taskName,no,anchor){
   if(!requireTeacher()) return;
   closePicker();
   const date=document.getElementById('review-date').value||todayStr();
-  const cur=(((DB.review[date]||{})[taskName]||{})[no]);
   const isRecite=isReciteTask(taskName,date);
+  const cur=effectiveReviewValue(date,taskName,no,isRecite);
+  const regBox=(((DB.records||{})[date]||{})[taskName]||{});
+  const regHasAplus=Object.values(regBox).some(v=>v==='aplus'||(v&&typeof v==='object'));
   const opts=isRecite
     ? [
         {k:'pending',label:'待过关',  v:0,  color:'#f97316'},
         {k:'passed', label:'已过关',  v:+2, color:'#0d9488'},
         {k:'fluency',label:'需流畅',  v:+1, color:'#65a30d'},
-        {k:'failed', label:'未过关',  v:-1, color:'#db2777'}
+        {k:'failed', label:'未过关',  v:-1, color:'#db2777'},
+        ...(regHasAplus?[{k:'aplus',label:'A+',v:+2,color:'#7c3aed'}]:[])
       ]
     : [
         {k:'needfix',label:'需订正',  v:0,  color:'#f97316'},
         {k:'fixed',  label:'已订正',  v:+1, color:'#2563eb'},
         {k:'aplus',  label:'A+',     v:+2, color:'#7c3aed'}
       ];
-  const curKey = cur===undefined ? (isRecite?'pending':'needfix')
-    : (cur==='fixed'||cur==='passed'||cur==='failed'||cur==='fluency') ? cur : 'aplus';
+  const curKey = cur===undefined||cur==='' ? (isRecite?'pending':'needfix')
+    : (cur==='fixed'||cur==='passed'||cur==='failed'||cur==='fluency'||cur==='aplus'||cur==='done') ? cur
+    : (cur==='pending'||cur==='needfix') ? (isRecite?'pending':'needfix')
+    : 'aplus';
   const el=document.createElement('div');
   el.className='picker';
   el.innerHTML=`<div class="pk-t">${esc(byNo(no)?byNo(no).name:'')} · 选择${isRecite?'背诵':'订正'}状态</div>`+
@@ -2174,7 +2198,10 @@ function pickReview2(taskName,no,anchor){
       const k=b.dataset.rv;
       DB.review[date]=DB.review[date]||{}; DB.review[date][taskName]=DB.review[date][taskName]||{};
       const box=DB.review[date][taskName];
-      if(k==='needfix'||k==='pending') delete box[no];
+      if(k==='needfix'||k==='pending'){
+        // 默写/背诵类：显式写 pending 覆盖镜像的登记状态，否则删掉后会再镜像回登记 A+ 等
+        if(isRecite) box[no]='pending'; else delete box[no];
+      }
       else if(k==='aplus') box[no]={aplus:2};
       else box[no]=k;   // fixed / passed / failed / fluency 直接存字符串
       const bonusChanged=syncGroupBonus(date,taskName);
@@ -2189,7 +2216,10 @@ function reviewAll(taskName,val){
   if(!requireTeacher()) return;
   const date=document.getElementById('review-date').value||todayStr();
   DB.review[date]=DB.review[date]||{};
-  if(val===''){ delete DB.review[date][taskName]; }
+  if(val===''){
+    if(isReciteTask(taskName,date)){ DB.review[date][taskName]={}; STUDENTS.forEach(s=>DB.review[date][taskName][s.no]='pending'); }
+    else delete DB.review[date][taskName];
+  }
   else{ DB.review[date][taskName]={}; STUDENTS.forEach(s=>DB.review[date][taskName][s.no]=val); }
   syncGroupBonus(date,taskName);
   saveAll(); renderReview(); renderStats();
@@ -2204,11 +2234,12 @@ function reviewGroup(taskName,gname,val){
   DB.review[date]=DB.review[date]||{};
   const box=DB.review[date][taskName]=DB.review[date][taskName]||{};
   const names=[g[1],...(g[2]||[])].filter(Boolean);
+  const isR=isReciteTask(taskName,date);
   names.forEach(n=>{ const m=byNoName(n); if(!m) return;
-    if(val==='') delete box[m.no]; else box[m.no]=val; });
+    if(val===''){ if(isR) box[m.no]='pending'; else delete box[m.no]; }
+    else box[m.no]=val; });
   const bonusChanged=syncGroupBonus(date,taskName);
   saveAll(); renderReview(); renderStats();
-  const isR=isReciteTask(taskName,date);
   toast(gname+(val?(isR?' 已全部标记过关':' 已全部标记已订正'):(isR?' 已回到待过关':' 已回到需订正'))+(bonusChanged?' · 全组完成已结算':''));
 }
 /* 切换任务的复盘类型：背诵 ↔ 订正 */
