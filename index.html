@@ -1549,15 +1549,51 @@ function groupDoneKey(date,task,gname){ return date+'|'+task+'|'+gname; }
    - 订正类任务：全员 已订正 / A+
    - 背诵类任务：全员 已过关 / 需流畅
    作业登记页与复盘页共用同一份判定与奖励标记，但必须真的在复盘完成才发星星与 +1 */
-function isGroupAllDone(date,task,g){
+function isGroupAllDone(date,task,g,ignoreMissing){
   const rv=((DB.review[date]||{})[task]||{});
   const isR=isReciteTask(task,date);
   const mem=g.members;
   if(!mem.length) return false;
   return mem.every(m=>{
     const v=rv[m.no];
-    return isR ? (v==='passed'||v==='fluency') : (v==='fixed'||(v&&typeof v==='object'));
+    const ok = isR ? (v==='passed'||v==='fluency') : (v==='fixed'||(v&&typeof v==='object'));
+    if(ok) return true;
+    /* 已发放的历史奖励复核时忽略“当日完全未参与/后来加入”的成员，避免新增学生追溯扣回已得积分 */
+    if(ignoreMissing && v===undefined){
+      const rr=(((DB.records||{})[date]||{})[task]||{});
+      if(rr[m.no]===undefined) return true;
+    }
+    return false;
   });
+}
+/* 历史修复：第2组此前已发放的2次全组完成奖励因新增成员“新同学乙”被误回收，
+   此处幂等补回（4名原组员各 +1×2），不向新加入成员追溯发放 */
+const LEGACY_GROUP_BONUS_RESTORE=[
+  {key:'2026-11-12|①号本|第 2 组', d:'2026-11-12', task:'①号本', g:'第 2 组', nos:[9,28,30,32]},
+  {key:'2026-12-16|背诵18课|第 2 组', d:'2026-12-16', task:'背诵18课', g:'第 2 组', nos:[9,28,30,32]}
+];
+function restoreLegacyGroupBonus(){
+  DB.groupBonus=DB.groupBonus||{}; DB.points=DB.points||{};
+  let ch=0;
+  LEGACY_GROUP_BONUS_RESTORE.forEach(it=>{
+    const rv=((DB.review[it.d]||{})[it.task]||{});
+    const isR=isReciteTask(it.task,it.d);
+    const stillDone=it.nos.every(no=>{
+      const v=rv[no];
+      return isR ? (v==='passed'||v==='fluency') : (v==='fixed'||(v&&typeof v==='object'));
+    });
+    if(!stillDone || !((DB.tasksByDate||{})[it.d]||[]).includes(it.task)) return;  // 任务被删/复盘中已回退则不再恢复
+    const hasKey=!!DB.groupBonus[it.key];
+    const missing=it.nos.filter(no=>!(DB.points[no]||[]).some(p=>p&&p.tag===BONUS_TAG&&p.key===it.key));
+    if(hasKey && !missing.length) return;
+    if(!hasKey) DB.groupBonus[it.key]={d:it.d,task:it.task,g:it.g,ts:Date.now(),restored:true};
+    missing.forEach(no=>{
+      DB.points[no]=DB.points[no]||[];
+      DB.points[no].push({d:it.d,v:1,why:'全组完成 +1 · '+it.task,tag:BONUS_TAG,key:it.key,ts:Date.now(),restored:true});
+    });
+    ch++;
+  });
+  return ch;
 }
 /* 同步全组完成奖励：新达成→每位成员+1；撤销(有人回退)→扣回 */
 function syncGroupBonus(date,task){
@@ -1565,7 +1601,7 @@ function syncGroupBonus(date,task){
   let changed=0;
   groupsNow().forEach(g=>{
     const key=groupDoneKey(date,task,g.name);
-    const done=isGroupAllDone(date,task,g);
+    const done=isGroupAllDone(date,task,g,!!DB.groupBonus[key]);
     const rewarded=!!DB.groupBonus[key];
     const nos=g.members.map(m=>m.no);
     if(done && !rewarded){
@@ -1591,12 +1627,13 @@ function reconcileGroupBonus(){
   let changed=0;
   applyGroups();   // 确保按最新分组名单判定，避免云端刚拉取时学生分组未同步
   DB.groupBonus=DB.groupBonus||{}; DB.points=DB.points||{};
-  /* 1) 先清理不符合条件的奖励标记（含已删除任务/已换组名） */
+  changed+=restoreLegacyGroupBonus();
+  /* 1) 先清理不符合条件的奖励标记（含已删除任务/已换组名）；已发放的历史奖励不因新增未参与成员被追溯撤销 */
   Object.keys(DB.groupBonus).forEach(k=>{
     const i=k.indexOf('|'), j=k.lastIndexOf('|');
     const d=i>=0?k.slice(0,i):'', t=(i>=0&&j>i)?k.slice(i+1,j):'', gname=j>=0?k.slice(j+1):'';
     const g=groupsNow().find(x=>x.name===gname);
-    if(!g || !isGroupAllDone(d,t,g)){
+    if(!g || !isGroupAllDone(d,t,g,true)){
       delete DB.groupBonus[k];
       Object.keys(DB.points).forEach(no=>{
         const arr=DB.points[no]||[];
