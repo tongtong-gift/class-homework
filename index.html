@@ -650,13 +650,13 @@ body.readonly .sb-send{background:#0f766e}
   <!-- 快捷加分：下拉选择奖项 + 小组/个人 + 具体对象 -->
   <div class="card quick-award" style="margin-bottom:16px">
     <div class="qa-head"><span class="qa-ico">🌟</span><span style="font-weight:700;font-size:15px">快捷加分</span>
-      <span class="muted" style="font-size:12px">选择奖项，可给整组或个人加分</span></div>
+      <span class="muted" style="font-size:12px">选择奖项，可给整组每人或个人加分</span></div>
     <div class="qa-row">
       <label>奖项</label>
       <select class="input" id="qa-award" onchange="updateAwardPreview()"></select>
       <label>对象类型</label>
       <select class="input" id="qa-type" onchange="renderAwardTargets()">
-        <option value="group">👥 小组（全组加分）</option>
+        <option value="group">👥 小组（全组每人加分）</option>
         <option value="student">👤 个人</option>
       </select>
       <label id="qa-target-label">小组</label>
@@ -1271,7 +1271,8 @@ async function cloudPull(silent){
       localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
       /* 云端合并后对账闪光/留言积分：缺失的补上、重复/过期的清掉，再推回云端 */
       const _fxShine=reconcileShinePoints(), _fxMsg=reconcileMessagePoints(), _fxBonus=reconcileGroupBonus(), _fxTask=reconcileTaskDefs();
-      if(_fxShine||_fxMsg||_fxBonus||_fxTask){
+      const _fxQA=reconcileQuickGroupPoints();
+      if(_fxShine||_fxMsg||_fxBonus||_fxTask||_fxQA){
         bumpRev();
         localStorage.setItem(STORE_D,JSON.stringify(DB));
         cloudPush();
@@ -1417,6 +1418,7 @@ function doImportLocal(input){
         if(Array.isArray(p.GROUP_DEF)&&p.GROUP_DEF.length) GROUP_DEF=p.GROUP_DEF;
         if(Array.isArray(p.STUDENTS)&&p.STUDENTS.length) STUDENTS=p.STUDENTS;
         reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs();
+        reconcileQuickGroupPoints();
         saveAll(); renderAll(); toast('数据已导入并同步');
       });
     }catch(e){ toast('导入失败：'+(e.message||'无法解析'),1); }
@@ -1428,7 +1430,7 @@ function restoreBackup(){
   if(!b){ toast('没有找到自动备份',1); return; }
   const at=localStorage.getItem('bdzy-db-backup-at')||'未知时间';
   confirmBox('将恢复到 '+at+' 的自动备份（覆盖当前数据），确定继续？',()=>{
-    try{ DB=normalizeDB(JSON.parse(b)); reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs(); saveAll(); renderAll(); toast('已从自动备份恢复'); }
+    try{ DB=normalizeDB(JSON.parse(b)); reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs(); reconcileQuickGroupPoints(); saveAll(); renderAll(); toast('已从自动备份恢复'); }
     catch(e){ toast('备份损坏，无法恢复',1); }
   });
 }
@@ -1567,10 +1569,10 @@ function syncGroupBonus(date,task){
     const rewarded=!!DB.groupBonus[key];
     const nos=g.members.map(m=>m.no);
     if(done && !rewarded){
-      DB.groupBonus[key]={d:todayStr(),task,g:g.name};
+      DB.groupBonus[key]={d:todayStr(),task,g:g.name,ts:Date.now()};
       nos.forEach(no=>{
         DB.points[no]=DB.points[no]||[];
-        DB.points[no].push({d:date,v:1,why:'全组完成 +1 · '+task,tag:BONUS_TAG,key});
+        DB.points[no].push({d:date,v:1,why:'全组完成 +1 · '+task,tag:BONUS_TAG,key,ts:Date.now()});
       });
       changed++;
     }else if(!done && rewarded){
@@ -2402,7 +2404,9 @@ function reconcileShinePoints(db){
     if(v<=0) return;
     (x.students||[]).forEach(n=>{
       const no=+n; if(!no) return;
-      (expByNo[no]=expByNo[no]||[]).push({d:x.date||todayStr(),v,why:shinePointWhy(x),tag:SHINE_TAG,shineId:x.id});
+      const rec={d:x.date||todayStr(),v,why:shinePointWhy(x),tag:SHINE_TAG,shineId:x.id};
+      if(x.ts) rec.ts=x.ts;
+      (expByNo[no]=expByNo[no]||[]).push(rec);
     });
   });
   const sig=p=>[p.shineId||'',p.d||'',p.v||0,p.why||''].join('|');
@@ -2416,6 +2420,9 @@ function reconcileShinePoints(db){
     const curSig=existing.map(sig).sort().join('\n');
     const wantSig=want.map(sig).sort().join('\n');
     if(curSig!==wantSig){
+      const oldTs={};
+      existing.forEach(p=>{ if(p&&p.ts) oldTs[sig(p)]=p.ts; });
+      want.forEach(w=>{ if(!w.ts && oldTs[sig(w)]) w.ts=oldTs[sig(w)]; });
       db.points[no]=arr.filter(p=>!(p&&p.tag===SHINE_TAG)).concat(want);
       changed++;
     }
@@ -2441,7 +2448,7 @@ function saveShine(id){
     else if(imgData) data.img=imgData;
     else if(old && old.img) data.img=old.img;
     if(id){ Object.assign(old,data); }
-    else{ DB.shines.unshift({id:++DB.shineSeq,likes:0,...data}); }
+    else{ DB.shines.unshift({id:++DB.shineSeq,likes:0,ts:Date.now(),...data}); }
     reconcileShinePoints();
     saveAll(); closeModal(); renderShine(); renderStats(); renderParent(); toast('已保存闪光展示');
   };
@@ -2632,7 +2639,7 @@ function doAddPoint(no){
   const why='🌟'+reason+(note?' · '+note:'');
   const op=newOpId();
   DB.points[no]=DB.points[no]||[];
-  DB.points[no].push({d:todayStr(),v,why,op});
+  DB.points[no].push({d:todayStr(),v,why,op,ts:Date.now()});
   markUndo(op,'point',byNo(no).name+' · '+reason+' '+(v>0?'+':'')+v+'分',[{b:'points',k:no}]);
   saveAll(); closeModal(); renderStats(); toast(byNo(no).name+' · '+reason+' '+(v>0?'+':'')+v+'分');
 }
@@ -2663,7 +2670,7 @@ function doAddGroupPoint(){
   const reason=sel&&sel.options[sel.selectedIndex]?sel.options[sel.selectedIndex].text.replace(/（[^）]*）$/,''):'手动调整';
   const op=newOpId();
   DB.groupPoints[gname]=DB.groupPoints[gname]||[];
-  DB.groupPoints[gname].push({d:todayStr(),v,why:'🌟'+reason,op});
+  DB.groupPoints[gname].push({d:todayStr(),v,why:'🌟'+reason,op,ts:Date.now()});
   markUndo(op,'group',gname+' · '+reason+' '+(v>0?'+':'')+v+'分',[{b:'groupPoints',k:gname}]);
   saveAll(); closeModal(); renderStats(); toast(gname+' · '+reason+' '+(v>0?'+':'')+v+'分');
 }
@@ -2746,7 +2753,8 @@ function updateAwardPreview(){
   if(type==='group'){
     const sel=document.getElementById('qa-target');
     const who=sel&&sel.selectedOptions&&sel.selectedOptions[0]?sel.selectedOptions[0].textContent:'—';
-    el.innerHTML=`将给 <b>${esc(who)}</b> 加「${esc(a.name)}」<b>+${a.v} 分</b>（小组得分，全组共享 50%）`;
+    const mem=(STUDENTS||[]).filter(s=>s.group===(sel&&sel.value||'')).length;
+    el.innerHTML=`将给 <b>${esc(who)}</b> 的 <b>${mem} 名组员每人</b>加「${esc(a.name)}」<b>+${a.v} 分</b>（计入个人积分）`;
     return;
   }
   const nos=qaSelectedNos();
@@ -2759,22 +2767,27 @@ function doQuickAward(){
   const a=QUICK_AWARDS[+document.getElementById('qa-award').value];
   const type=document.getElementById('qa-type').value;
   if(!a) return toast('请选择奖项',1);
-  const d=todayStr(), why='🌟'+a.name;
+  const d=todayStr(), why='🌟'+a.name, ts=Date.now();
   if(type==='group'){
     const target=document.getElementById('qa-target').value;
     if(!target) return toast('请选择小组',1);
+    const mem=(STUDENTS||[]).filter(s=>s.group===target).map(s=>s.no);
+    if(!mem.length) return toast('该小组暂无成员',1);
     const op=newOpId();
-    DB.groupPoints[target]=DB.groupPoints[target]||[];
-    DB.groupPoints[target].push({d,v:a.v,why,op});
-    markUndo(op,'group','快捷 · '+target+' · '+a.name+' +'+a.v+'分',[{b:'groupPoints',k:target}]);
-    saveAll(); renderStats(); toast(target+' · '+a.name+' +'+a.v+'分');
+    mem.forEach(no=>{
+      DB.points[no]=DB.points[no]||[];
+      DB.points[no].push({d,v:a.v,why,op,ts});
+    });
+    markUndo(op,'student','快捷 · 整组'+mem.length+'人 · '+target+' · '+a.name+' +'+a.v+'分',mem.map(no=>({b:'points',k:no})));
+    _qaStuSel.clear();
+    saveAll(); renderStats(); toast(target+' · 全组'+mem.length+'人 · '+a.name+' +'+a.v+'分');
   }else{
     const nos=qaSelectedNos();
     if(!nos.length) return toast('请至少勾选一名学生',1);
     const op=newOpId();
     nos.forEach(no=>{
       DB.points[no]=DB.points[no]||[];
-      DB.points[no].push({d,v:a.v,why,op});
+      DB.points[no].push({d,v:a.v,why,op,ts});
     });
     markUndo(op,'student','快捷 · '+nos.length+'人 · '+a.name+' +'+a.v+'分',nos.map(no=>({b:'points',k:no})));
     _qaStuSel.clear();
@@ -2883,11 +2896,102 @@ function pointSourceLabel(p){
   if(p && p.src==='yhds') return '优化大师';
   return '手动调整';
 }
+/* ---------- 积分明细：加分时间与排序 ----------
+   - 新加分记录写入 ts（毫秒时间戳），明细显示到秒；
+   - 历史记录无 ts 时，依次尝试用 op 关联撤销日志时间、留言时间、闪光展示时间、全组奖励时间；
+   - 明细排序：日期新的在上 → 同日按时间新的在上 → 无时间记录按写入顺序新的在上。 */
+function pointTimeOf(p){
+  if(!p) return 0;
+  if(typeof p.ts==='number' && p.ts>0) return p.ts;
+  if(p.op){
+    const lg=(DB.undoLog||[]).find(l=>l && l.op===p.op);
+    if(lg && lg.ts) return +lg.ts;
+  }
+  if(p.tag===MSG_TAG && p.msgId){
+    const m=(DB.msgs||[]).find(x=>x && x.id===p.msgId);
+    if(m && typeof m.ts==='number' && m.ts>0) return m.ts;
+    if(m && typeof m.id==='number' && m.id>1e12) return m.id;
+  }
+  if(p.tag===SHINE_TAG && p.shineId){
+    const sh=(DB.shines||[]).find(x=>x && x.id===p.shineId);
+    if(sh && sh.ts) return +sh.ts;
+  }
+  if(p.tag===BONUS_TAG && p.key && DB.groupBonus && DB.groupBonus[p.key] && DB.groupBonus[p.key].ts) return +DB.groupBonus[p.key].ts;
+  return 0;
+}
+function fmtPointTime(ts,d){
+  if(!ts) return '—';
+  const dt=new Date(ts); if(isNaN(dt.getTime())) return '—';
+  const ds=dt.getFullYear()+'-'+pad2(dt.getMonth()+1)+'-'+pad2(dt.getDate());
+  const hm=pad2(dt.getHours())+':'+pad2(dt.getMinutes())+':'+pad2(dt.getSeconds());
+  return (d && ds!==d) ? (ds.slice(5)+' '+hm) : hm;
+}
+function sortPointListDesc(list){
+  list.forEach((x,i)=>{ x._i=i; });
+  list.sort((a,b)=>{
+    const dc=String(b.d||'').localeCompare(String(a.d||''));
+    if(dc) return dc;
+    const tc=(+b.ts||0)-(+a.ts||0);
+    if(tc) return tc;
+    return b._i-a._i;
+  });
+  return list;
+}
+/* 一次性兼容修复：旧版「小组协作」整组加分只写入 groupPoints（小组集体分），
+   组员的个人积分明细看不到。2026-12-21 当天通过小组对象记录的「🌟小组协作」+1
+   （含快捷加分及小组录入弹窗，撤销日志均为 kind=group）按原批次逐位组员补记个人积分，
+   同步撤销日志并移出 groupPoints（避免重复计分）；幂等，重复调用不会重复加分。 */
+const GROUP_QA_FIX_DATE='2026-12-21';
+function reconcileQuickGroupPoints(){
+  DB.groupPoints=DB.groupPoints||{}; DB.points=DB.points||{}; DB.undoLog=DB.undoLog||[];
+  const logByOp={}; DB.undoLog.forEach(l=>{ if(l && l.op) logByOp[l.op]=l; });
+  let changed=0;
+  Object.keys(DB.groupPoints).forEach(gname=>{
+    const arr=DB.groupPoints[gname]||[];
+    if(!arr.length) return;
+    const mem=(STUDENTS||[]).filter(s=>s.group===gname).map(s=>s.no);
+    if(!mem.length) return;   // 找不到组员时保持原记录，避免丢分
+    const moved=[], keep=[];
+    arr.forEach(p=>{
+      const lg=(p && p.op) ? logByOp[p.op] : null;
+      /* 已补记组员个人积分（或日志仍为旧小组类型）的当日小组协作记录 → 迁移/自愈移除 */
+      const already = !!(p && p.op) && mem.some(no=>(DB.points[no]||[]).some(x=>x && x.op===p.op && x.d===p.d && x.v===p.v && x.why===p.why));
+      const isLegacyQA = p && !p.tag && !p.src && p.d===GROUP_QA_FIX_DATE &&
+        String(p.why||'')==='🌟小组协作' && ((lg && lg.kind==='group') || already);
+      if(isLegacyQA) moved.push({p,lg}); else keep.push(p);
+    });
+    if(!moved.length) return;
+    DB.groupPoints[gname]=keep;
+    moved.forEach(({p,lg})=>{
+      const ts=(lg && lg.ts)||p.ts||Date.now();
+      mem.forEach(no=>{
+        DB.points[no]=DB.points[no]||[];
+        const exists=DB.points[no].some(x=>x && x.op===p.op && x.d===p.d && x.v===p.v && x.why===p.why);
+        if(!exists) DB.points[no].push({d:p.d,v:p.v,why:p.why,op:p.op,ts});
+      });
+      if(lg){
+        const rest=(Array.isArray(lg.entries)?lg.entries:[]).filter(e=>!(e && e.b==='groupPoints' && String(e.k)===String(gname)));
+        const seen=new Set(rest.filter(e=>e && e.b==='points').map(e=>+e.k));
+        mem.forEach(no=>{ if(!seen.has(+no)){ rest.push({b:'points',k:no}); seen.add(+no); } });
+        lg.entries=rest;
+        lg.kind='student';
+        if(String(lg.desc||'').indexOf('整组')<0){
+          if(String(lg.desc||'').indexOf('快捷 · ')===0)
+            lg.desc=lg.desc.replace(/^快捷 · /,'快捷 · 整组'+mem.length+'人 · ');
+          else
+            lg.desc='快捷 · 整组'+mem.length+'人 · '+String(lg.desc||'');
+        }
+      }
+      changed++;
+    });
+  });
+  return changed;
+}
 function showDetail(no){
   const s=byNo(no), st=statusPoints(no,scoreFrom,scoreTo), mn=manualPointsSince(no,scoreFrom,scoreTo), g=groupScore(s.group,scoreFrom,scoreTo), list=[];
-  taskStatusEntries(no,scoreFrom,scoreTo).forEach(e=>list.push({d:e.d,t:e.t,why:e.why,v:e.v}));
-  (DB.points[no]||[]).filter(p=>inPointRange(p.d,scoreFrom,scoreTo)).forEach(p=>list.push({d:p.d,t:pointSourceLabel(p),why:p.why,v:p.v}));
-  list.sort((a,b)=>b.d.localeCompare(a.d));
+  taskStatusEntries(no,scoreFrom,scoreTo).forEach(e=>list.push({d:e.d,t:e.t,why:e.why,v:e.v,ts:0}));
+  (DB.points[no]||[]).filter(p=>inPointRange(p.d,scoreFrom,scoreTo)).forEach(p=>list.push({d:p.d,t:pointSourceLabel(p),why:p.why,v:p.v,ts:pointTimeOf(p)}));
+  sortPointListDesc(list);
   const rangeTxt=(scoreFrom||scoreTo)?((scoreFrom||'最早')+' 至 '+(scoreTo||'最新')):'全部日期';
   const total=totalOf(no,scoreFrom,scoreTo);
   openModal(`<h3>${esc(s.name)} 积分明细 <button class="x" onclick="closeModal()">✕</button></h3>
@@ -2898,8 +3002,9 @@ function showDetail(no){
       「${esc(s.group)}」小组得分：<b>${g.total}</b><br>
       个人总分 = ${stuPoints(no,scoreFrom,scoreTo)} + ${g.total} × 50% = <b style="color:var(--blue)">${total}</b>
     </div>
-    ${list.length?`<table class="data"><thead><tr><th>日期</th><th>项目</th><th>说明</th><th>分</th></tr></thead>
-      <tbody>${list.map(x=>`<tr><td>${x.d}</td><td>${esc(x.t)}</td><td>${esc(x.why)}</td><td class="${x.v>0?'pos':x.v<0?'neg':''}">${x.v>0?'+':''}${x.v}</td></tr>`).join('')}</tbody></table>`
+    <div class="muted" style="font-size:12px;margin-bottom:6px">按加分时间倒序排列，最新加分项在最上面（时间列为加分时的具体时刻）</div>
+    ${list.length?`<table class="data"><thead><tr><th>日期</th><th>项目</th><th>说明</th><th>分</th><th>时间</th></tr></thead>
+      <tbody>${list.map(x=>`<tr><td>${x.d}</td><td>${esc(x.t)}</td><td>${esc(x.why)}</td><td class="${x.v>0?'pos':x.v<0?'neg':''}">${x.v>0?'+':''}${x.v}</td><td style="white-space:nowrap" class="muted">${fmtPointTime(x.ts,x.d)}</td></tr>`).join('')}</tbody></table>`
       :'<div class="empty-tip">该日期区间内暂无积分记录</div>'}
     <div class="modal-actions"><button class="btn" onclick="closeModal()">关闭</button></div>`);
 }
@@ -3081,6 +3186,7 @@ function doYhdsImport(){
   if(!YHDS || !YHDS.matched.length) return toast('请先选择并解析 Excel 文件',1);
   const mode=(document.querySelector('input[name=yh-mode]:checked')||{}).value||'add';
   const d=(document.getElementById('yh-date')||{}).value||todayStr();
+  const importTs=Date.now();
   const det=YHDS.detail;
   if(mode==='cover') YHDS.matched.forEach(x=>{ DB.points[x.no]=[]; });   // 覆盖模式：先清空这些学生的手动积分
   if(det && det.items.length){
@@ -3100,7 +3206,7 @@ function doYhdsImport(){
       byNo[no].forEach(it=>{
         if(!it.v) return;
         const mk=Object.prototype.hasOwnProperty.call(medalMap,it.proj)?medalMap[it.proj]:(medalKeyOfReason(it.proj)||'');
-        const rec={d,v:it.v,why:'优化大师导入·'+it.proj,src:'yhds'};
+        const rec={d,v:it.v,why:'优化大师导入·'+it.proj,src:'yhds',ts:importTs};
         if(mk) rec.medal=mk;
         DB.points[no].push(rec);
       });
@@ -3114,7 +3220,7 @@ function doYhdsImport(){
       const v=yhValueOf(x);
       if(v===0) return;
       DB.points[x.no]=DB.points[x.no]||[];
-      const rec={d,v,why:'优化大师导入（'+src+'）',src:'yhds'};
+      const rec={d,v,why:'优化大师导入（'+src+'）',src:'yhds',ts:importTs};
       if(defMedal) rec.medal=defMedal;
       DB.points[x.no].push(rec);
     });
@@ -3231,7 +3337,7 @@ function doRedeem(id){
   const s=byNo(no), p=stuPoints(no);
   if(p<m.cost) return toast(s.name+' 积分不足（现有 '+p+' 分，需 '+m.cost+' 分）',1);
   DB.points[no]=DB.points[no]||[];
-  DB.points[no].push({d:todayStr(),v:-m.cost,why:'兑换「'+m.name+'」'});
+  DB.points[no].push({d:todayStr(),v:-m.cost,why:'兑换「'+m.name+'」',ts:Date.now()});
   saveAll(); closeModal(); renderMall(); renderStats();
   toast(s.name+' 已兑换「'+m.name+'」，扣除 '+m.cost+' 积分');
 }
@@ -3570,7 +3676,10 @@ function reconcileMessagePoints(db){
     if(!m || !m.no || !m.plus) return;
     const no=+m.no; if(!no) return;
     const v=+m.plus||1; if(v<=0) return;
-    (expByNo[no]=expByNo[no]||[]).push({d:msgDateOf(m)||todayStr(),v,why:msgPointWhy(m),tag:MSG_TAG,msgId:m.id});
+    const rec={d:msgDateOf(m)||todayStr(),v,why:msgPointWhy(m),tag:MSG_TAG,msgId:m.id};
+    const mts=(typeof m.ts==='number'&&m.ts>0)?m.ts:((typeof m.id==='number'&&m.id>1e12)?m.id:0);
+    if(mts) rec.ts=mts;
+    (expByNo[no]=expByNo[no]||[]).push(rec);
   });
   const sig=p=>[p.msgId||'',p.d||'',p.v||0,p.why||''].join('|');
   const allNo=new Set(Object.keys(db.points).map(String));
@@ -3583,6 +3692,9 @@ function reconcileMessagePoints(db){
     const curSig=existing.map(sig).sort().join('\n');
     const wantSig=want.map(sig).sort().join('\n');
     if(curSig!==wantSig){
+      const oldTs={};
+      existing.forEach(p=>{ if(p&&p.ts) oldTs[sig(p)]=p.ts; });
+      want.forEach(w=>{ if(!w.ts && oldTs[sig(w)]) w.ts=oldTs[sig(w)]; });
       db.points[no]=arr.filter(p=>!(p&&p.tag===MSG_TAG)).concat(want);
       changed++;
     }
@@ -3670,7 +3782,7 @@ function pqTabToday(s,date){
     else if(v==='failed')todayPts.push({why:'背诵未过关：'+t,v:-1});
     else if(v&&typeof v==='object')todayPts.push({why:'订正 A+：'+t,v:v.aplus});
   });
-  (DB.points[s.no]||[]).filter(p=>p.d===date).forEach(p=>todayPts.push({why:p.why,v:p.v}));
+  (DB.points[s.no]||[]).filter(p=>p.d===date).slice().reverse().forEach(p=>todayPts.push({why:p.why,v:p.v,ts:pointTimeOf(p)}));
   const ptSum=todayPts.reduce((a,b)=>a+b.v,0);
   const g=groupScore(s.group);
   return `
@@ -3688,14 +3800,14 @@ function pqTabToday(s,date){
     <div class="card" style="margin:12px 0 0">
       <div style="font-weight:700;margin-bottom:8px">✨ 孩子个人加分记录（${ptSum>0?'+':''}${ptSum}分）</div>
       ${todayPts.length? todayPts.map(p=>`<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #f3f4f6;font-size:13px">
-        <span style="flex:1">${esc(p.why)}</span><span class="${p.v>0?'pos':p.v<0?'neg':''}">${p.v>0?'+'+p.v:p.v}</span></div>`).join('')
+        <span style="flex:1">${esc(p.why)}</span>${p.ts?`<span class="muted" style="font-size:11px;white-space:nowrap">${fmtPointTime(p.ts,date)}</span>`:''}<span class="${p.v>0?'pos':p.v<0?'neg':''}">${p.v>0?'+'+p.v:p.v}</span></div>`).join('')
         :'<div class="empty-tip" style="padding:14px">今天暂无加减分记录</div>'}
     </div>
     <div class="card" style="margin:12px 0 0">
       <div style="font-weight:700;margin-bottom:8px">🏆 所属小组团队得分（${g.total>0?'+':''}${g.total}分）</div>
       ${(DB.groupPoints[s.group]||[]).length? (DB.groupPoints[s.group]||[]).slice().reverse().map(p=>`
         <div style="display:flex;gap:8px;padding:7px 0;border-bottom:1px solid #f3f4f6;font-size:13px">
-          <span style="flex:1">${esc(p.why)}</span><span class="${p.v>0?'pos':'neg'}">${p.v>0?'+'+p.v:p.v}</span></div>`).join('')
+          <span style="flex:1">${esc(p.why)}</span>${p.ts?`<span class="muted" style="font-size:11px;white-space:nowrap">${fmtPointTime(p.ts,p.d)}</span>`:''}<span class="${p.v>0?'pos':'neg'}">${p.v>0?'+'+p.v:p.v}</span></div>`).join('')
         :'<div class="empty-tip" style="padding:14px">今日小组暂无集体加分，鼓励组员互相督促共同进步！</div>'}
     </div>
   </div>`;
@@ -3723,14 +3835,15 @@ function pqTabWeek(s,dObj){
 }
 function pqTabDetail(s){
   const list=[];
-  taskStatusEntries(s.no).forEach(e=>list.push({d:e.d,why:e.why+' · '+e.t,v:e.v}));
-  (DB.points[s.no]||[]).forEach(p=>list.push({d:p.d,why:p.why+((p.tag===SHINE_TAG||p.tag===MSG_TAG)?'':'（'+pointSourceLabel(p)+'）'),v:p.v}));
-  list.sort((a,b)=>b.d.localeCompare(a.d));
+  taskStatusEntries(s.no).forEach(e=>list.push({d:e.d,why:e.why+' · '+e.t,v:e.v,ts:0}));
+  (DB.points[s.no]||[]).forEach(p=>list.push({d:p.d,why:p.why+((p.tag===SHINE_TAG||p.tag===MSG_TAG)?'':'（'+pointSourceLabel(p)+'）'),v:p.v,ts:pointTimeOf(p)}));
+  sortPointListDesc(list);
   return `<div class="card">
     <div style="font-weight:700;margin-bottom:10px">🧾 积分明细（全部记录 ${list.length} 条）</div>
-    ${list.length? `<table class="data"><thead><tr><th>日期</th><th>说明</th><th>分值</th></tr></thead>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">按加分时间倒序排列，最新加分项在最上面</div>
+    ${list.length? `<table class="data"><thead><tr><th>日期</th><th>说明</th><th>分值</th><th>时间</th></tr></thead>
       <tbody>${list.map(x=>`<tr><td style="white-space:nowrap">${x.d}</td><td>${esc(x.why)}</td>
-      <td class="${x.v>0?'pos':x.v<0?'neg':''}">${x.v>0?'+'+x.v:x.v}</td></tr>`).join('')}</tbody></table>`
+      <td class="${x.v>0?'pos':x.v<0?'neg':''}">${x.v>0?'+'+x.v:x.v}</td><td style="white-space:nowrap" class="muted">${fmtPointTime(x.ts,x.d)}</td></tr>`).join('')}</tbody></table>`
       :'<div class="empty-tip">暂无积分记录</div>'}
   </div>`;
 }
@@ -4694,7 +4807,8 @@ if(applyParentToken()){ /* 已切换为家长身份 */ }
 /* 启动对账：仅对已存在的本机数据补记历史闪光/留言积分（幂等不重复；全新设备等云端数据回来后再对账） */
 if(_LOCAL_DB_RAW){
   const _bootShine=reconcileShinePoints(), _bootMsg=reconcileMessagePoints(), _bootBonus=reconcileGroupBonus(), _bootTask=reconcileTaskDefs();
-  if(_bootShine||_bootMsg||_bootBonus||_bootTask){
+  const _bootQA=reconcileQuickGroupPoints();
+  if(_bootShine||_bootMsg||_bootBonus||_bootTask||_bootQA){
     bumpRev();
     try{ localStorage.setItem(STORE_D, JSON.stringify(DB)); }catch(e){}
   }
