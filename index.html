@@ -1734,11 +1734,25 @@ const STATUS = [
   {k:'failed', label:'未过关', v:-1, color:'#db2777', cls:'st-failed'},
   {k:'fluency',label:'需流畅', v:+1, color:'#65a30d', cls:'st-fluency'}
 ];
-/* 背诵作业识别：任务名含关键词自动识别，也支持在复盘页手动切换（存 DB.taskType[date][task]） */
+/* 背诵/默写作业识别：
+   1) 复盘页手动切换优先（DB.taskType[date][task]='recite'|'fix'）；
+   2) 与「作业登记」版块显示一致：登记里实际用过「已过关/未过关/需流畅」三态的任务，
+      复盘也按背诵/默写过关类显示（复盘里已用过关三态的同样识别）；
+   3) 任务名关键词兜底：背诵/默写/过关/流利，以及非“订正”前缀的听写类 */
 function isReciteTask(name,date){
   DB.taskType=DB.taskType||{};
   if(date){ const m=DB.taskType[date]||{}; if(m[name]==='recite') return true; if(m[name]==='fix') return false; }
-  return /背诵|过关|流利|流利度/.test(name||'');
+  if(date){
+    const isPass=v=>v==='passed'||v==='failed'||v==='fluency';
+    const recBox=((DB.records||{})[date]||{})[name];
+    const revBox=((DB.review||{})[date]||{})[name];
+    if(recBox && Object.values(recBox).some(isPass)) return true;
+    if(revBox && Object.values(revBox).some(isPass)) return true;
+  }
+  /* 名字关键词仅保留语义明确的「背诵/默写/过关/流利」；
+     「听写/看拼音/写词语」类若确实按过关用，上面第2步会依登记/复盘实际状态识别，
+     避免把订正用途的「听写本」误判为过关类 */
+  return /背诵|默写|过关|流利|流利度/.test(name||'');
 }
 const ST = k => STATUS.find(s=>s.k===k) || {k:'',label:'点击登记',v:0,color:'#cbd5e1',cls:''};
 
