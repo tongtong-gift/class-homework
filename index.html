@@ -1269,12 +1269,15 @@ async function cloudPull(silent){
       localStorage.setItem(STORE_D,JSON.stringify(DB));
       localStorage.setItem(STORE_G,JSON.stringify(GROUP_DEF));
       localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
-      /* 云端合并后对账闪光/留言积分：缺失的补上、重复/过期的清掉，再推回云端 */
+      /* 云端合并后先移除误加的测试学生，再对账闪光/留言积分：缺失的补上、重复/过期的清掉，再推回云端 */
+      const _fxTemp=purgeTempStudents();
       const _fxShine=reconcileShinePoints(), _fxMsg=reconcileMessagePoints(), _fxBonus=reconcileGroupBonus(), _fxTask=reconcileTaskDefs();
       const _fxQA=reconcileQuickGroupPoints();
-      if(_fxShine||_fxMsg||_fxBonus||_fxTask||_fxQA){
+      if(_fxTemp||_fxShine||_fxMsg||_fxBonus||_fxTask||_fxQA){
         bumpRev();
         localStorage.setItem(STORE_D,JSON.stringify(DB));
+        localStorage.setItem(STORE_G,JSON.stringify(GROUP_DEF));
+        localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
         cloudPush();
       }
     }
@@ -1417,6 +1420,7 @@ function doImportLocal(input){
         DB=normalizeDB(p.DB);
         if(Array.isArray(p.GROUP_DEF)&&p.GROUP_DEF.length) GROUP_DEF=p.GROUP_DEF;
         if(Array.isArray(p.STUDENTS)&&p.STUDENTS.length) STUDENTS=p.STUDENTS;
+        purgeTempStudents();
         reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs();
         reconcileQuickGroupPoints();
         saveAll(); renderAll(); toast('数据已导入并同步');
@@ -1430,7 +1434,7 @@ function restoreBackup(){
   if(!b){ toast('没有找到自动备份',1); return; }
   const at=localStorage.getItem('bdzy-db-backup-at')||'未知时间';
   confirmBox('将恢复到 '+at+' 的自动备份（覆盖当前数据），确定继续？',()=>{
-    try{ DB=normalizeDB(JSON.parse(b)); reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs(); reconcileQuickGroupPoints(); saveAll(); renderAll(); toast('已从自动备份恢复'); }
+    try{ DB=normalizeDB(JSON.parse(b)); purgeTempStudents(); reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs(); reconcileQuickGroupPoints(); saveAll(); renderAll(); toast('已从自动备份恢复'); }
     catch(e){ toast('备份损坏，无法恢复',1); }
   });
 }
@@ -1595,13 +1599,39 @@ function restoreLegacyGroupBonus(){
   });
   return ch;
 }
+/* 清理误加的测试学生（新同学甲/新同学乙）：仅学号与姓名同时匹配才删除，幂等可自愈 */
+const TEMP_STUDENT_NAMES={47:'新同学甲',48:'新同学乙'};
+function purgeTempStudents(){
+  const removed=(STUDENTS||[]).filter(s=>s && TEMP_STUDENT_NAMES[s.no] && s.name===TEMP_STUDENT_NAMES[s.no]).map(s=>s.no);
+  if(!removed.length) return 0;
+  const rmNo=new Set(removed.map(String));
+  const rmName=new Set(removed.map(no=>TEMP_STUDENT_NAMES[no]));
+  STUDENTS=STUDENTS.filter(s=>!(s && rmNo.has(String(s.no))));
+  GROUP_DEF=GROUP_DEF.map(g=>{
+    const mem=(g[2]||[]).filter(n=>!rmName.has(n));
+    const leader=rmName.has(g[1]) ? (mem.shift()||'') : g[1];
+    return [g[0],leader,mem];
+  });
+  const strip=obj=>{ if(!obj||typeof obj!=='object') return; Object.keys(obj).forEach(k=>{ if(rmNo.has(String(k))) delete obj[k]; }); };
+  strip(DB.points); strip(DB.comments);
+  if(Array.isArray(DB.msgs)) DB.msgs=DB.msgs.filter(m=>!m||!rmNo.has(String(m.no)));
+  Object.keys(DB.records||{}).forEach(d=>{ Object.keys(DB.records[d]||{}).forEach(t=>strip(DB.records[d][t])); });
+  Object.keys(DB.review||{}).forEach(d=>{ Object.keys(DB.review[d]||{}).forEach(t=>strip(DB.review[d][t])); });
+  (DB.shines||[]).forEach(sh=>{ if(sh&&Array.isArray(sh.students)) sh.students=sh.students.filter(n=>!rmNo.has(String(n))); });
+  if(Array.isArray(DB.undoLog)) DB.undoLog.forEach(l=>{ if(l&&Array.isArray(l.entries)) l.entries=l.entries.filter(e=>!(e&&e.b==='points'&&rmNo.has(String(e.k)))); });
+  Object.values(DB.weekMedals||{}).forEach(w=>{ if(w&&w.manual) Object.keys(w.manual).forEach(m=>{ if(Array.isArray(w.manual[m])) w.manual[m]=w.manual[m].filter(n=>!rmNo.has(String(n))); }); });
+  applyGroups();
+  return removed.length;
+}
 /* 同步全组完成奖励：新达成→每位成员+1；撤销(有人回退)→扣回 */
-function syncGroupBonus(date,task){
+function syncGroupBonus(date,task,opts){
   DB.groupBonus=DB.groupBonus||{};
   let changed=0;
   groupsNow().forEach(g=>{
     const key=groupDoneKey(date,task,g.name);
-    const done=isGroupAllDone(date,task,g,!!DB.groupBonus[key]);
+    /* 仅历史对账（keepExisting）时，已发放奖励忽略“当日完全无记录的新增成员”，避免追溯扣回；
+       老师主动修改复盘导致回退时（不传 opts）仍严格判定并撤销 */
+    const done=isGroupAllDone(date,task,g,!!(opts&&opts.keepExisting)&&!!DB.groupBonus[key]);
     const rewarded=!!DB.groupBonus[key];
     const nos=g.members.map(m=>m.no);
     if(done && !rewarded){
@@ -1658,7 +1688,7 @@ function reconcileGroupBonus(){
   });
   Object.keys(pairs).forEach(k=>{
     const [d,t]=pairs[k];
-    changed+=syncGroupBonus(d,t);
+    changed+=syncGroupBonus(d,t,{keepExisting:true});
   });
   return changed;
 }
@@ -4843,11 +4873,12 @@ if(applyParentToken()){ /* 已切换为家长身份 */ }
 
 /* 启动对账：仅对已存在的本机数据补记历史闪光/留言积分（幂等不重复；全新设备等云端数据回来后再对账） */
 if(_LOCAL_DB_RAW){
-  const _bootShine=reconcileShinePoints(), _bootMsg=reconcileMessagePoints(), _bootBonus=reconcileGroupBonus(), _bootTask=reconcileTaskDefs();
+  const _bootTemp=purgeTempStudents();
+const _bootShine=reconcileShinePoints(), _bootMsg=reconcileMessagePoints(), _bootBonus=reconcileGroupBonus(), _bootTask=reconcileTaskDefs();
   const _bootQA=reconcileQuickGroupPoints();
-  if(_bootShine||_bootMsg||_bootBonus||_bootTask||_bootQA){
+  if(_bootTemp||_bootShine||_bootMsg||_bootBonus||_bootTask||_bootQA){
     bumpRev();
-    try{ localStorage.setItem(STORE_D, JSON.stringify(DB)); }catch(e){}
+    try{ localStorage.setItem(STORE_D, JSON.stringify(DB)); localStorage.setItem(STORE_G, JSON.stringify(GROUP_DEF)); localStorage.setItem(STORE_S, JSON.stringify(STUDENTS)); }catch(e){}
   }
 }
 
