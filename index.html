@@ -1764,7 +1764,9 @@ function effectiveReviewValue(date,task,no,isRecite){
 }
 /* 把任意登记/复盘状态值映射为复盘 chip 的标签与样式（含 A+/已交/请假等登记态） */
 function rvChipStyle(v,isRecite){
-  if(v===undefined||v===null||v===''||v==='pending') return {cls:'st-pending',lab:isRecite?'待过关':'需订正'};
+  /* 未标记：订正类默认「需订正」橙色(st-needfix)；背诵/默写类默认「待过关」灰色(st-pending) */
+  if(v===undefined||v===null||v==='') return isRecite?{cls:'st-pending',lab:'待过关'}:{cls:'st-needfix',lab:'需订正'};
+  if(v==='pending') return {cls:'st-pending',lab:'待过关'};
   if(v==='passed') return {cls:'st-passed',lab:'已过关'};
   if(v==='failed')  return {cls:'st-failed', lab:'未过关'};
   if(v==='fluency') return {cls:'st-fluency',lab:'需流畅'};
