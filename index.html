@@ -1554,16 +1554,20 @@ function groupDoneKey(date,task,gname){ return date+'|'+task+'|'+gname; }
    - 背诵类任务：全员 已过关 / 需流畅
    作业登记页与复盘页共用同一份判定与奖励标记，但必须真的在复盘完成才发星星与 +1 */
 function isGroupAllDone(date,task,g,ignoreMissing){
-  const rv=((DB.review[date]||{})[task]||{});
   const isR=isReciteTask(task,date);
   const mem=g.members;
   if(!mem.length) return false;
   return mem.every(m=>{
-    const v=rv[m.no];
-    const ok = isR ? (v==='passed'||v==='fluency') : (v==='fixed'||(v&&typeof v==='object'));
+    /* 与复盘/登记界面显示保持一致：背诵/默写类用「有效值」（复盘手动优先，否则镜像作业登记），
+       订正类只看复盘。这样今天只在作业登记里登记的背诵，复盘也能正确亮出全组星星。 */
+    const v=effectiveReviewValue(date,task,m.no,isR);
+    /* 背诵/默写类：全员已过关 / 需流畅 / A+ 都算完成；订正类：全员已订正 / A+ */
+    const ok = isR
+      ? (v==='passed'||v==='fluency'||v==='aplus'||(v&&typeof v==='object'))
+      : (v==='fixed'||(v&&typeof v==='object'));
     if(ok) return true;
     /* 已发放的历史奖励复核时忽略“当日完全未参与/后来加入”的成员，避免新增学生追溯扣回已得积分 */
-    if(ignoreMissing && v===undefined){
+    if(ignoreMissing && (v===undefined||v===null||v==='')){
       const rr=(((DB.records||{})[date]||{})[task]||{});
       if(rr[m.no]===undefined) return true;
     }
@@ -1651,6 +1655,33 @@ function syncGroupBonus(date,task,opts){
   });
   return changed;
 }
+/* 一次性补发：背诵/默写类只在「作业登记」全员过关/A+、复盘无数据时，老版本判定读空复盘，
+   星星未显示且 +1 未发放。按下列明确清单幂等补发（仅列出的日期/任务，不追溯其他历史日期；
+   以后新登记由 setStatus 等入口调用 syncGroupBonus 自动结算，无需再加清单）。 */
+const REGISTRATION_RECITE_BACKFILL=[
+  {d:'2026-12-22', task:'背诵《夜宿山寺》'}
+];
+function backfillRegistrationReciteBonus(){
+  DB.groupBonus=DB.groupBonus||{}; DB.points=DB.points||{};
+  let ch=0;
+  (REGISTRATION_RECITE_BACKFILL||[]).forEach(it=>{
+    const rv=((DB.review||{})[it.d]||{})[it.task]||{};
+    if(Object.keys(rv).length) return;  // 复盘已有数据，走常规对账，不在此补
+    if(!((DB.records||{})[it.d]||{})[it.task]) return;  // 无登记数据
+    groupsNow().forEach(g=>{
+      const key=groupDoneKey(it.d,it.task,g.name);
+      if(DB.groupBonus[key]) return;                 // 已发过，幂等
+      if(!isGroupAllDone(it.d,it.task,g)) return;    // 未全员完成
+      DB.groupBonus[key]={d:todayStr(),task:it.task,g:g.name,ts:Date.now()};
+      g.members.forEach(m=>{
+        DB.points[m.no]=DB.points[m.no]||[];
+        DB.points[m.no].push({d:it.d,v:1,why:'全组完成 +1 · '+it.task,tag:BONUS_TAG,key,ts:Date.now()});
+      });
+      ch++;
+    });
+  });
+  return ch;
+}
 /* 对账全组完成奖励：以「复盘全员完成」为唯一标准，
    误加的奖励（例如仅凭作业登记已交就发放的）撤销并扣回积分，漏发的补上，幂等不重复 */
 function reconcileGroupBonus(){
@@ -1690,6 +1721,10 @@ function reconcileGroupBonus(){
     const [d,t]=pairs[k];
     changed+=syncGroupBonus(d,t,{keepExisting:true});
   });
+  /* 4) 一次性补发：背诵/默写类只在「作业登记」全员过关/A+、复盘无数据时，老版本判定读空复盘，
+        星星未显示且 +1 未发放。这里按当前完成判定对指定任务幂等补发（不追溯其他历史日期）。
+        以后新登记由 setStatus 等入口调用 syncGroupBonus 自动结算，无需再补。 */
+  changed+=backfillRegistrationReciteBonus();
   return changed;
 }
 /* 删除任务时清除该任务所有组的完成奖励 */
