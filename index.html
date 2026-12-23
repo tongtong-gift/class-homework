@@ -825,10 +825,12 @@ body.readonly .sb-send{background:#0f766e}
     <p class="sb-p">写下你想对孩子说的话！鼓励、提醒、或者一句简单的想念，都可以留在这里；留言与「家长查看端」的公共留言板实时同步。目前共 <b id="msg-count">0</b> 条留言。</p>
     <div class="msg" style="background:linear-gradient(135deg,#fff7ed,#fff)">
       <div style="font-weight:700;margin-bottom:6px">💌 家长留言通道</div>
+      <p class="sb-p" style="margin-bottom:8px">写下您想对孩子说的心里话，提交后全班家长都能看到；填写孩子学号还可计入家校互动加分（<b>每周前 2 条 +1 分</b>，请为孩子选择加分分类。）</p>
       <div style="display:flex;gap:8px">
         <input class="sb-input" id="msg-name" placeholder="您的称呼（如：张小明妈妈）">
         <input class="sb-input" id="msg-no" placeholder="孩子学号(选填)">
       </div>
+      <select class="sb-input" id="msg-cat"></select>
       <textarea class="sb-input" id="msg-text" rows="3" placeholder="写下您想对孩子说的话…"></textarea>
       <button class="sb-send" onclick="sendMessage()">发送留言</button>
       <div style="clear:both"></div>
@@ -3814,6 +3816,10 @@ function delComment(no,idx){
    留言显示“已+1”的，同时写入该学生 DB.points（tag/msgId 标记），每周最多计 2 条。
    新增、删除、云端合并后自动对账，幂等不重复；删除留言会同步撤销对应积分。 */
 const MSG_TAG='msgAward';
+const MSG_CATS=['品行礼仪','专注听讲','积极思考','作业优秀','书写工整','小组协作','阅读先锋','识字能手'];
+function msgCatOptions(sel){
+  return MSG_CATS.map(c=>`<option value="${escA(c)}"${c===(sel||'品行礼仪')?' selected':''}>${esc(c)}</option>`).join('');
+}
 function msgDateOf(m){ return m.date || String(m.time||'').slice(0,10); }
 function msgWeekStart(){
   const d=new Date(); const off=(d.getDay()+6)%7; d.setDate(d.getDate()-off);
@@ -3825,7 +3831,8 @@ function msgWeeklyPlusCount(no){
 }
 function msgPointWhy(m){
   const t=String(m.text||'').replace(/\s+/g,'').slice(0,18);
-  return '💬家长留言互动'+(t?'：'+t:'');
+  const cat=m.cat?'（'+m.cat+'）':'';
+  return '💬家长留言互动'+cat+(t?'：'+t:'');
 }
 function reconcileMessagePoints(db){
   db=db||DB; db.points=db.points||{};
@@ -3861,17 +3868,24 @@ function reconcileMessagePoints(db){
   return changed;
 }
 /* 家长端公共留言板（与家校之窗同步） */
-function pqSendMsg(no){
+function pqSendMsg(argNo){
   const nameEl=document.getElementById('pb-name');
   const textEl=document.getElementById('pb-text');
   const name=(nameEl&&nameEl.value.trim())||'匿名家长';
   const text=textEl.value.trim();
   if(!text) return toast('请输入留言内容',1);
+  const noEl=document.getElementById('pb-no');
+  const raw=(noEl&&noEl.value.trim())||'';
+  let no = raw ? parseInt(raw,10) : (argNo!=null?+argNo:null);
+  if(!no) no=null;
+  const catEl=document.getElementById('pb-cat');
+  const cat=catEl?catEl.value:'品行礼仪';
   let plus=0;
   const t=todayStr();
-  const sn = byNo(no);
+  const sn = no?byNo(no):null;
+  if(raw && !sn) return toast('学号不存在，请核对',1);
   if(sn && msgWeeklyPlusCount(no)<2) plus=1;   // 每周上限 +2
-  DB.msgs.unshift({id:Date.now(),name,no:sn?no:null,plus,time:t,date:t,text});
+  DB.msgs.unshift({id:Date.now(),name,no:sn?no:null,plus,cat,time:t,date:t,text});
   reconcileMessagePoints();
   saveAll();
   pqCur ? pqSearch() : renderParent();
@@ -4080,17 +4094,17 @@ function parentBoard(s){
       <span class="badge bg-orange">留言 +1分 / 每周上限 +2</span>
       ${isTeacher()?'<span class="badge bg-blue">🛡 教师管理：可删除任意留言</span>':''}
     </div>
-    <div style="background:#f8fafc;border-radius:14px;padding:16px;margin-top:12px;border:1px solid #eef2f7">
-      <div style="display:flex;align-items:center;gap:9px;background:#fff;border:1px solid var(--bd);border-radius:11px;padding:11px 14px;margin-bottom:10px">
-        <span style="font-size:15px">💬</span>
-        <input id="pb-name" placeholder="您的称呼（如：小明妈妈）" style="border:none;outline:none;flex:1;font-size:14px;background:transparent">
+    <div style="background:linear-gradient(135deg,#fff7ed,#fff);border-radius:14px;padding:16px;margin-top:12px;border:1px solid #fde6c8">
+      <div style="font-weight:700;margin-bottom:6px">💌 家长留言通道</div>
+      <p style="color:#475569;font-size:13px;line-height:1.7;margin-bottom:10px">写下您想对孩子说的心里话，提交后全班家长都能看到；填写孩子学号还可计入家校互动加分（<b>每周前 2 条 +1 分</b>，请为孩子选择加分分类。）</p>
+      <div style="display:flex;gap:8px;margin-bottom:8px">
+        <input class="sb-input" id="pb-name" placeholder="您的称呼（如：张小明妈妈）" style="flex:1;min-width:0;margin-bottom:0">
+        <input class="sb-input" id="pb-no" placeholder="孩子学号(选填)" value="${no||''}" style="flex:1;min-width:0;margin-bottom:0">
       </div>
-      <textarea id="pb-text" rows="5" placeholder="为 ${esc(nm)} 写一句进步反馈或鼓励吧～（与「家校之窗」实时同步）"
-        style="width:100%;box-sizing:border-box;background:#fff;border:1px solid var(--bd);border-radius:11px;padding:12px 14px;font-size:14px;line-height:1.7;resize:vertical;min-height:110px;font-family:inherit"></textarea>
-      <div style="display:flex;align-items:center;margin-top:11px;gap:10px;flex-wrap:wrap">
-        <span class="muted" style="font-size:12px">留言将公开展示，系统自动为孩子累计积分</span>
-        <button class="btn" style="margin-left:auto;background:#1e3a5f;color:#fff;border:none;padding:9px 22px;border-radius:9px;font-weight:600" onclick="pqSendMsg(${no})">✈ 发布留言</button>
-      </div>
+      <select class="sb-input" id="pb-cat" style="margin-bottom:8px">${msgCatOptions()}</select>
+      <textarea class="sb-input" id="pb-text" rows="3" placeholder="写下你想对孩子说的话…" style="margin-bottom:8px"></textarea>
+      <button class="sb-send" onclick="pqSendMsg(${no})">发送留言</button>
+      <div style="clear:both"></div>
     </div>
     <div style="margin-top:12px">
       <div style="font-weight:600;margin-bottom:8px">全部留言（${DB.msgs.length}）· 与家校之窗同步</div>
@@ -4138,6 +4152,8 @@ function switchSbTab(el,which){
 function renderMsgs(){
   document.getElementById('msg-count').textContent=DB.msgs.length;
   document.getElementById('msg-count2').textContent=DB.msgs.length;
+  const catSel=document.getElementById('msg-cat');
+  if(catSel && !catSel.options.length) catSel.innerHTML=msgCatOptions();
   document.getElementById('msg-list').innerHTML=DB.msgs.map(m=>`
     <div class="msg">
       <div class="msg-head"><div class="avatar">${esc((m.name||'家')[0])}</div>
@@ -4154,14 +4170,15 @@ function sendMessage(){
   const text=document.getElementById('msg-text').value.trim();
   if(!text) return toast('请输入留言内容',1);
   const noRaw=document.getElementById('msg-no').value.trim();
+  const catEl=document.getElementById('msg-cat');
+  const cat=catEl?catEl.value:'品行礼仪';
   let no=null, plus=0;
   if(noRaw){
     no=parseInt(noRaw,10);
     if(!byNo(no)) return toast('学号不存在，请核对',1);
-    const t=todayStr();
     if(msgWeeklyPlusCount(no)<2) plus=1;   // 每位学生每周最多 2 条计分
   }
-  DB.msgs.unshift({id:Date.now(),name,no,plus,time:todayStr(),date:todayStr(),text});
+  DB.msgs.unshift({id:Date.now(),name,no,plus,cat,time:todayStr(),date:todayStr(),text});
   reconcileMessagePoints();
   saveAll(); renderMsgs(); renderStats(); renderParent();
   document.getElementById('msg-text').value=''; document.getElementById('msg-no').value='';
