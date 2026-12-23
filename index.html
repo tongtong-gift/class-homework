@@ -956,6 +956,7 @@ function defaultDB(){
     weekMedals:{},  // weekMedals['周一日期'] = {key,from,to,manual:{月/火/日/水/土:[学号]},manualAt,snapshot:{winners,scores,bad,manualFlags,at,closed}}（星曜章手动调整+历史归档快照）
     notices:[{id:1,text:"【欢迎使用教师反馈版面】这里会实时发布班级语文学习动态：作业完成情况、背诵进度、书写表现与阶段小结，请家长常来看看。",author:"班主任",date:todayStr()}],
     msgs:[],
+    msgTrash:[],    // msgTrash[] = 已删除留言的完整副本（含 delTs），供教师「撤销删除」恢复
     undoLog:[],     // undoLog[] = {op,ts,kind,desc,entries:[{bucket,key,d,v,why}]} 手动/快捷加分撤销记录
     comments:{},    // comments[no] = [{d,text,author}]
     shines:[
@@ -984,7 +985,7 @@ function normalizeDB(d){
     if(!obj[k] || typeof obj[k]!=='object' || Array.isArray(obj[k])) obj[k]={};
   });
   if(!Array.isArray(obj.notices) || !obj.notices.length) obj.notices=base.notices;
-  ['msgs','shines','tasks','undoLog'].forEach(k=>{ if(!Array.isArray(obj[k])) obj[k]=[]; });
+  ['msgs','msgTrash','shines','tasks','undoLog'].forEach(k=>{ if(!Array.isArray(obj[k])) obj[k]=[]; });
   if(typeof obj.shineSeq!=='number') obj.shineSeq=10;
   if(typeof obj.msgSeq!=='number')   obj.msgSeq=10;
   if(!Array.isArray(obj.mall) || !obj.mall.length) obj.mall=base.mall;
@@ -1023,8 +1024,8 @@ function mergeDBLocal(cloud, local){
       c[id]=ca;
     });
   });
-  /* 留言/闪光/公告/撤销记录：本机独有条目补入（按 id 去重） */
-  ['msgs','shines','notices','undoLog'].forEach(k=>{
+  /* 留言/回收站/闪光/公告/撤销记录：本机独有条目补入（按 id 去重） */
+  ['msgs','msgTrash','shines','notices','undoLog'].forEach(k=>{
     if(!Array.isArray(out[k])) return;
     const ids=new Set(out[k].map(x=>x&&x.id));
     (Array.isArray(local[k])?local[k]:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out[k].push(x); ids.add(x.id); } });
@@ -1033,6 +1034,8 @@ function mergeDBLocal(cloud, local){
   out.weekMedals=mergeWeekMedalMaps(out.weekMedals, local.weekMedals);
   /* 教师评语与商城项目：补入对方独有条目，避免跨设备同步时丢失 */
   mergeCommentsAndMall(out, local);
+  /* 留言回收站与展示列表保持互斥，避免跨设备合并时已删除留言复活 */
+  reconcileMsgTrash(out);
   return out;
 }
 /* 评语（按 d|text|author 去重）与商城项目（按 id 去重）合并：把 src 独有条目补入 out */
@@ -1051,6 +1054,29 @@ function mergeCommentsAndMall(out, src){
   if(!Array.isArray(out.mall)) out.mall=[];
   const ids=new Set(out.mall.map(x=>x&&x.id));
   (Array.isArray(src.mall)?src.mall:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out.mall.push(x); ids.add(x.id); } });
+}
+/* 留言回收站对账：回收站与展示列表 msgs 按 id 互斥（回收站优先，避免旧设备把已删留言复活），
+   回收站自身按 id 去重并保留最近 delTs、裁剪至 100 条；恢复留言由 pqRestoreMsg 负责。 */
+function reconcileMsgTrash(db){
+  db=db||DB;
+  if(!Array.isArray(db.msgTrash)){ db.msgTrash=[]; return 1; }
+  let changed=0;
+  const byId={};
+  db.msgTrash.forEach(x=>{
+    if(!x || x.id==null){ changed=1; return; }
+    const cur=byId[x.id];
+    if(!cur || (x.delTs||0)>=(cur.delTs||0)) byId[x.id]=x;
+  });
+  const list=Object.values(byId).sort((a,b)=>(b.delTs||0)-(a.delTs||0)).slice(0,100);
+  if(list.length!==db.msgTrash.length || list.some((x,i)=>x!==db.msgTrash[i])) changed=1;
+  db.msgTrash=list;
+  const trashIds=new Set(list.map(x=>x.id));
+  if(trashIds.size && Array.isArray(db.msgs)){
+    const before=db.msgs.length;
+    db.msgs=db.msgs.filter(m=>!m || !trashIds.has(m.id));
+    if(db.msgs.length!==before) changed=1;
+  }
+  return changed;
 }
 /* 星曜章名单合并：同一周分别合并「手动调整(manual)」与「历史快照(snapshot)」，
    各自取时间戳较新的一份，二者互不影响，避免云同步/重连时任一方覆盖丢失历史归档 */
@@ -1114,8 +1140,8 @@ function mergeCloudIntoLocal(cloud, local){
       ll[id]=la;
     });
   });
-  /* 留言/闪光/公告/撤销记录：按 id 补入云端独有 */
-  ['msgs','shines','notices','undoLog'].forEach(k=>{
+  /* 留言/回收站/闪光/公告/撤销记录：按 id 补入云端独有 */
+  ['msgs','msgTrash','shines','notices','undoLog'].forEach(k=>{
     if(!Array.isArray(out[k])) return;
     const ids=new Set(out[k].map(x=>x&&x.id));
     (Array.isArray(c[k])?c[k]:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out[k].push(x); ids.add(x.id); } });
@@ -1124,6 +1150,8 @@ function mergeCloudIntoLocal(cloud, local){
   out.weekMedals=mergeWeekMedalMaps(out.weekMedals, c.weekMedals);
   /* 教师评语与商城项目：补入云端独有条目，避免跨设备同步时丢失 */
   mergeCommentsAndMall(out, c);
+  /* 留言回收站与展示列表保持互斥，避免跨设备合并时已删除留言复活 */
+  reconcileMsgTrash(out);
   return out;
 }
 const _LOCAL_DB_RAW = (()=>{ try{ return localStorage.getItem(STORE_D); }catch(e){ return null; } })();
@@ -1653,6 +1681,7 @@ function purgeTempStudents(){
   const strip=obj=>{ if(!obj||typeof obj!=='object') return; Object.keys(obj).forEach(k=>{ if(rmNo.has(String(k))) delete obj[k]; }); };
   strip(DB.points); strip(DB.comments);
   if(Array.isArray(DB.msgs)) DB.msgs=DB.msgs.filter(m=>!m||!rmNo.has(String(m.no)));
+  if(Array.isArray(DB.msgTrash)) DB.msgTrash=DB.msgTrash.filter(m=>!m||!rmNo.has(String(m.no)));
   Object.keys(DB.records||{}).forEach(d=>{ Object.keys(DB.records[d]||{}).forEach(t=>strip(DB.records[d][t])); });
   Object.keys(DB.review||{}).forEach(d=>{ Object.keys(DB.review[d]||{}).forEach(t=>strip(DB.review[d][t])); });
   (DB.shines||[]).forEach(sh=>{ if(sh&&Array.isArray(sh.students)) sh.students=sh.students.filter(n=>!rmNo.has(String(n))); });
@@ -3924,12 +3953,55 @@ function pqSendMsg(argNo){
   renderMsgs(); renderStats();
   toast(plus ? '留言已发布，'+sn.name+' 家校互动 +1 分 ✅' : '留言已发布 ✅');
 }
+let _msgTrashOpen=false;
+function pqRefreshBoard(){
+  pqCur ? pqSearch() : renderParent();
+  renderMsgs(); renderStats();
+}
 function pqDelMsg(id){
   if(!requireTeacher()) return;
-  confirmBox('删除这条留言？', function(){
-    DB.msgs=DB.msgs.filter(m=>m.id!==id);
+  confirmBox('删除这条留言？删除后可在「撤销删除」中恢复。', function(){
+    const m=(DB.msgs||[]).find(x=>x&&x.id===id);
+    if(!m) return toast('留言已不存在',1);
+    DB.msgTrash=Array.isArray(DB.msgTrash)?DB.msgTrash:[];
+    DB.msgTrash.unshift(Object.assign({},m,{delTs:Date.now()}));
+    DB.msgs=DB.msgs.filter(x=>x.id!==id);
+    reconcileMsgTrash();
     reconcileMessagePoints();
-    saveAll(); pqSearch(); renderMsgs(); renderStats(); toast('已删除留言，对应积分已同步撤销');
+    saveAll(); pqRefreshBoard(); toast('已删除留言，对应积分已同步撤销（可在「撤销删除」中恢复）');
+  });
+}
+/* 撤销删除：从回收站恢复留言，并重新对账对应积分（仍受每周前 2 条上限约束） */
+function pqRestoreMsg(id){
+  if(!requireTeacher()) return;
+  DB.msgTrash=Array.isArray(DB.msgTrash)?DB.msgTrash:[];
+  const idx=DB.msgTrash.findIndex(m=>m&&m.id===id);
+  if(idx<0) return toast('该留言已不在回收站',1);
+  const m=DB.msgTrash.splice(idx,1)[0];
+  delete m.delTs;
+  if(m.no && m.plus){
+    const ws=msgWeekStart();
+    const cnt=(DB.msgs||[]).filter(x=>+x.no===+m.no && x.plus && msgDateOf(x)>=ws).length;
+    if(cnt>=2) m.plus=0;   // 本周计分名额已满：恢复显示但不再加分
+  }
+  DB.msgs=Array.isArray(DB.msgs)?DB.msgs:[];
+  if(!DB.msgs.some(x=>x&&x.id===m.id)) DB.msgs.unshift(m);
+  DB.msgs.sort((a,b)=>(b.id||0)-(a.id||0));
+  reconcileMessagePoints();
+  saveAll(); pqRefreshBoard();
+  toast('已撤销删除，留言已恢复'+(m.plus?'，对应积分同步恢复':'（本周计分已满，仅恢复显示）'));
+}
+function pqToggleTrash(){
+  if(!requireTeacher()) return;
+  _msgTrashOpen=!_msgTrashOpen;
+  pqRefreshBoard();
+}
+function pqPurgeTrash(){
+  if(!requireTeacher()) return;
+  if(!(DB.msgTrash||[]).length) return toast('回收站已为空',1);
+  confirmBox('彻底清空已删除留言？清空后将无法再撤销恢复。', function(){
+    DB.msgTrash=[];
+    saveAll(); pqRefreshBoard(); toast('已清空回收站');
   });
 }
 
@@ -4124,8 +4196,23 @@ function parentBoard(s){
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <span style="font-weight:700">💬 家长公共留言板</span>
       <span class="badge bg-orange">留言 +1分 / 每周上限 +2</span>
-      ${isTeacher()?'<span class="badge bg-blue">🛡 教师管理：可删除任意留言</span>':''}
+      ${isTeacher()?'<span class="badge bg-blue">🛡 教师管理：可删除 / 撤销删除留言</span>':''}
     </div>
+    ${isTeacher()?`<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="btn" style="padding:5px 12px;font-size:12px" onclick="pqToggleTrash()">🗑 撤销删除（${(DB.msgTrash||[]).length}）${_msgTrashOpen?' ▲':' ▼'}</button>
+      ${_msgTrashOpen&&(DB.msgTrash||[]).length?`<button class="btn" style="padding:5px 12px;font-size:12px;color:var(--red)" onclick="pqPurgeTrash()">清空回收站</button>`:''}
+    </div>
+    ${_msgTrashOpen?`<div style="margin-top:10px;background:#f8fafc;border:1px dashed var(--bd);border-radius:12px;padding:12px">
+      <div style="font-weight:600;margin-bottom:8px;font-size:13px">已删除留言 · 误删可点「↩ 恢复」还原留言与积分</div>
+      ${(DB.msgTrash||[]).map(m=>`<div class="msg" style="opacity:.85">
+        <div class="msg-head"><div class="avatar">${esc((m.name||'家')[0])}</div>
+          <span class="msg-name">${esc(m.name)}</span>
+          ${m.no?`<span class="msg-no">${m.no}号 · ${byNo(m.no)?esc(byNo(m.no).name):''}</span>`:''}
+          ${m.plus?`<span class="msg-plus">原已+${m.plus}</span>`:''}
+          <span class="msg-time" style="margin-left:auto">${m.delTs?esc(new Date(m.delTs).toLocaleString('zh-CN',{hour12:false})):''}</span>
+          <a href="javascript:pqRestoreMsg(${m.id})" style="color:var(--blue);text-decoration:none;font-size:12px;font-weight:600">↩ 恢复</a></div>
+        <div class="msg-body">${esc(m.text)}</div></div>`).join('') || '<div class="empty-tip">回收站为空，暂无可撤销删除的留言</div>'}
+    </div>`:''}`:''}
     <div style="background:linear-gradient(135deg,#fff7ed,#fff);border-radius:14px;padding:16px;margin-top:12px;border:1px solid #fde6c8">
       <div style="font-weight:700;margin-bottom:6px">💌 家长留言通道</div>
       <p style="color:#475569;font-size:13px;line-height:1.7;margin-bottom:10px">写下您想对孩子说的心里话，提交后全班家长都能看到；填写孩子学号还可计入家校互动加分（<b>每周前 2 条 +1 分</b>，请为孩子选择加分分类。）</p>
@@ -5018,9 +5105,10 @@ if(applyParentToken()){ /* 已切换为家长身份 */ }
 /* 启动对账：仅对已存在的本机数据补记历史闪光/留言积分（幂等不重复；全新设备等云端数据回来后再对账） */
 if(_LOCAL_DB_RAW){
   const _bootTemp=purgeTempStudents();
+  const _bootTrash=reconcileMsgTrash();
 const _bootShine=reconcileShinePoints(), _bootMsg=reconcileMessagePoints(), _bootBonus=reconcileGroupBonus(), _bootTask=reconcileTaskDefs();
   const _bootQA=reconcileQuickGroupPoints();
-  if(_bootTemp||_bootShine||_bootMsg||_bootBonus||_bootTask||_bootQA){
+  if(_bootTemp||_bootTrash||_bootShine||_bootMsg||_bootBonus||_bootTask||_bootQA){
     bumpRev();
     try{ localStorage.setItem(STORE_D, JSON.stringify(DB)); localStorage.setItem(STORE_G, JSON.stringify(GROUP_DEF)); localStorage.setItem(STORE_S, JSON.stringify(STUDENTS)); }catch(e){}
   }
