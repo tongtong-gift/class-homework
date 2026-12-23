@@ -1031,7 +1031,26 @@ function mergeDBLocal(cloud, local){
   });
   /* 星曜章手动调整：按同一周一键保留 manualAt 较新的一份，避免旧快照冲掉手动名单 */
   out.weekMedals=mergeWeekMedalMaps(out.weekMedals, local.weekMedals);
+  /* 教师评语与商城项目：补入对方独有条目，避免跨设备同步时丢失 */
+  mergeCommentsAndMall(out, local);
   return out;
+}
+/* 评语（按 d|text|author 去重）与商城项目（按 id 去重）合并：把 src 独有条目补入 out */
+function mergeCommentsAndMall(out, src){
+  out.comments=out.comments||{};
+  Object.keys(src.comments||{}).forEach(no=>{
+    const dst=Array.isArray(out.comments[no])?out.comments[no]:[];
+    const seen=new Set(dst.map(x=>[x&&x.d||'',x&&x.text||'',x&&x.author||''].join('|')));
+    (Array.isArray(src.comments[no])?src.comments[no]:[]).forEach(x=>{
+      if(!x) return;
+      const sig=[x.d||'',x.text||'',x.author||''].join('|');
+      if(!seen.has(sig)){ dst.push(x); seen.add(sig); }
+    });
+    out.comments[no]=dst;
+  });
+  if(!Array.isArray(out.mall)) out.mall=[];
+  const ids=new Set(out.mall.map(x=>x&&x.id));
+  (Array.isArray(src.mall)?src.mall:[]).forEach(x=>{ if(x&&!ids.has(x.id)){ out.mall.push(x); ids.add(x.id); } });
 }
 /* 星曜章名单合并：同一周分别合并「手动调整(manual)」与「历史快照(snapshot)」，
    各自取时间戳较新的一份，二者互不影响，避免云同步/重连时任一方覆盖丢失历史归档 */
@@ -1103,6 +1122,8 @@ function mergeCloudIntoLocal(cloud, local){
   });
   /* 星曜章手动调整：同一周键取 manualAt 较新的记录（云端较新时采用云端） */
   out.weekMedals=mergeWeekMedalMaps(out.weekMedals, c.weekMedals);
+  /* 教师评语与商城项目：补入云端独有条目，避免跨设备同步时丢失 */
+  mergeCommentsAndMall(out, c);
   return out;
 }
 const _LOCAL_DB_RAW = (()=>{ try{ return localStorage.getItem(STORE_D); }catch(e){ return null; } })();
@@ -1238,6 +1259,7 @@ async function cloudPull(silent){
   try{
     const rows=await cloudFetchRows();
     _failCount=0;
+    _nextPullAt=0;   // 拉取成功：立即解除失败退避，恢复 30 秒正常轮询，避免"突然无法同步"卡住
     if(rows && rows.length && rows[0].payload){
       const p=rows[0].payload;
       const cloudRev=(p && typeof p._rev==='number') ? p._rev : 0;
@@ -1247,10 +1269,15 @@ async function cloudPull(silent){
           if(cur){ localStorage.setItem('bdzy-db-backup-v1',cur); localStorage.setItem('bdzy-db-backup-at',new Date().toISOString()); }
         }catch(e){}
         if(cloudRev > _rev){
-          /* 云端版本更新（其它设备写入）：以云端为准，补入本机独有日期数据 */
-          DB=mergeDBLocal(normalizeDB(p.DB), DB);
+          /* 云端版本更新（其它设备写入）：以云端为准，补入本机独有日期数据；
+             若本机确有独有数据被合入，须把合并结果推回云端，避免本机离线新增内容丢失 */
+          const _cloudBase=normalizeDB(p.DB);
+          const _cloudOnlySig=JSON.stringify(_cloudBase);
+          DB=mergeDBLocal(_cloudBase, DB);
+          const _localAdded=JSON.stringify(DB)!==_cloudOnlySig;
           _rev=cloudRev;
           try{ localStorage.setItem(REV_KEY,String(_rev)); }catch(e){}
+          if(_localAdded){ bumpRev(); cloudPush(); }
         }else{
           /* 本机版本更新或相同（云端曾暂停/连不上、本机继续用过）：
              以本机为准，补入云端独有数据，绝不让旧快照冲掉本机新记录，
@@ -1268,18 +1295,22 @@ async function cloudPull(silent){
       }
       if(Array.isArray(p.GROUP_DEF) && p.GROUP_DEF.length) GROUP_DEF=p.GROUP_DEF;
       if(Array.isArray(p.STUDENTS) && p.STUDENTS.length) STUDENTS=p.STUDENTS;
-      localStorage.setItem(STORE_D,JSON.stringify(DB));
-      localStorage.setItem(STORE_G,JSON.stringify(GROUP_DEF));
-      localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
+      try{
+        localStorage.setItem(STORE_D,JSON.stringify(DB));
+        localStorage.setItem(STORE_G,JSON.stringify(GROUP_DEF));
+        localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
+      }catch(e){ console.warn('[cloud] 本地缓存写入失败（不影响云端同步）',e); }
       /* 云端合并后先移除误加的测试学生，再对账闪光/留言积分：缺失的补上、重复/过期的清掉，再推回云端 */
       const _fxTemp=purgeTempStudents();
       const _fxShine=reconcileShinePoints(), _fxMsg=reconcileMessagePoints(), _fxBonus=reconcileGroupBonus(), _fxTask=reconcileTaskDefs();
       const _fxQA=reconcileQuickGroupPoints();
       if(_fxTemp||_fxShine||_fxMsg||_fxBonus||_fxTask||_fxQA){
         bumpRev();
-        localStorage.setItem(STORE_D,JSON.stringify(DB));
-        localStorage.setItem(STORE_G,JSON.stringify(GROUP_DEF));
-        localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
+        try{
+          localStorage.setItem(STORE_D,JSON.stringify(DB));
+          localStorage.setItem(STORE_G,JSON.stringify(GROUP_DEF));
+          localStorage.setItem(STORE_S,JSON.stringify(STUDENTS));
+        }catch(e){}
         cloudPush();
       }
     }
@@ -1340,9 +1371,10 @@ function setSaveState(text,err){
 }
 function saveAll(){
   bumpRev();   /* 标记本机有新写入：重连时据此判断本机较新，禁止旧云端快照覆盖 */
-  localStorage.setItem(STORE_D, JSON.stringify(DB));
-  localStorage.setItem(STORE_G, JSON.stringify(GROUP_DEF));
-  localStorage.setItem(STORE_S, JSON.stringify(STUDENTS));
+  /* 本地存储写入逐项保护：即使某项因配额/隐私模式抛错，也不阻断后续云同步推送 */
+  try{ localStorage.setItem(STORE_D, JSON.stringify(DB)); }catch(e){ console.warn('[save] DB',e); }
+  try{ localStorage.setItem(STORE_G, JSON.stringify(GROUP_DEF)); }catch(e){}
+  try{ localStorage.setItem(STORE_S, JSON.stringify(STUDENTS)); }catch(e){}
   if(cloudOn()) cloudPush();
   else setSaveState('✔ 已保存到本机');
 }
