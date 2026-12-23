@@ -647,21 +647,21 @@ body.readonly .sb-send{background:#0f766e}
 <section class="page" id="page-score">
   <div class="rule-bar">ℹ 个人总分算法：个人总分 = 个人积分 × 100% + 小组得分 × 50%；小组得分 = 组员个人积分合计 × 50% + 小组手动加减分。小组排行按小组得分排序。</div>
 
-  <!-- 快捷加分：下拉选择奖项 + 小组/个人 + 具体对象 -->
+  <!-- 快捷加分/扣分：下拉选择奖项 + 小组/个人 + 具体对象 -->
   <div class="card quick-award" style="margin-bottom:16px">
-    <div class="qa-head"><span class="qa-ico">🌟</span><span style="font-weight:700;font-size:15px">快捷加分</span>
-      <span class="muted" style="font-size:12px">选择奖项，可给整组每人或个人加分</span></div>
+    <div class="qa-head"><span class="qa-ico">🌟</span><span style="font-weight:700;font-size:15px">快捷加减分</span>
+      <span class="muted" style="font-size:12px">选择加分项或扣分项，可给整组每人或个人加减分</span></div>
     <div class="qa-row">
       <label>奖项</label>
       <select class="input" id="qa-award" onchange="updateAwardPreview()"></select>
       <label>对象类型</label>
       <select class="input" id="qa-type" onchange="renderAwardTargets()">
-        <option value="group">👥 小组（全组每人加分）</option>
+        <option value="group">👥 小组（全组每人加减分）</option>
         <option value="student">👤 个人</option>
       </select>
       <label id="qa-target-label">小组</label>
       <select class="input" id="qa-target"></select>
-      <button class="btn btn-blue" data-write onclick="doQuickAward()">✓ 确认加分</button>
+      <button class="btn btn-blue" data-write onclick="doQuickAward()">✓ 确认提交</button>
       <button class="btn" data-write onclick="openUndoPanel()" title="撤销加错的手动/快捷加分">↩ 撤销</button>
     </div>
     <div class="qa-stu-panel" id="qa-stu-panel" style="display:none">
@@ -2823,7 +2823,9 @@ function doAddGroupPoint(){
   markUndo(op,'group',gname+' · '+reason+' '+(v>0?'+':'')+v+'分',[{b:'groupPoints',k:gname}]);
   saveAll(); closeModal(); renderStats(); toast(gname+' · '+reason+' '+(v>0?'+':'')+v+'分');
 }
-/* ---------- 快捷加分：预设奖项，可给整组或个人 ---------- */
+/* ---------- 快捷加分/扣分：预设奖项，可给整组或个人 ----------
+   v 为负表示扣分；medals 指定该事由归属的星曜章（可多个，如上课走神/吵闹同时归月曜、日曜）。
+   未设 medals 的加分项仍按事由关键词自动归类（见 medalKeyOfReason）。 */
 const QUICK_AWARDS=[
   {name:'积极思考',v:1},
   {name:'作业优秀',v:2},
@@ -2832,14 +2834,19 @@ const QUICK_AWARDS=[
   {name:'小组协作',v:1},
   {name:'专注听讲',v:1},
   {name:'坐姿端正',v:1},
-  {name:'书写工整',v:1}
+  {name:'书写工整',v:1},
+  {name:'上课走神',v:-1,medals:['moon','sun']},
+  {name:'上课吵闹',v:-1,medals:['moon','sun']},
+  {name:'缺少合作',v:-1,medals:['earth']}
 ];
+const qaSign=v=>(v>0?'+':'');          // 正分带 +，负分自带 -
+const qaDelta=a=>(a.v>=0?'加':'扣')+'「'+a.name+'」'+(a.v>0?'+':'')+Math.abs(a.v)+' 分';
 let _qaStuSel=new Set();
 function initQuickAward(){
   const sel=document.getElementById('qa-award');
   if(!sel) return;
   if(!sel.options.length){
-    sel.innerHTML=QUICK_AWARDS.map((a,i)=>`<option value="${i}">${esc(a.name)} · +${a.v}分</option>`).join('');
+    sel.innerHTML=QUICK_AWARDS.map((a,i)=>`<option value="${i}">${esc(a.name)} · ${qaSign(a.v)}${a.v}分</option>`).join('');
   }
   renderAwardTargets();
 }
@@ -2899,17 +2906,18 @@ function updateAwardPreview(){
   if(!el) return;
   const a=QUICK_AWARDS[+document.getElementById('qa-award').value]||QUICK_AWARDS[0];
   const type=document.getElementById('qa-type').value;
+  const act=a.v>=0?'加':'扣', pts=(a.v>0?'+':'')+Math.abs(a.v);
   if(type==='group'){
     const sel=document.getElementById('qa-target');
     const who=sel&&sel.selectedOptions&&sel.selectedOptions[0]?sel.selectedOptions[0].textContent:'—';
     const mem=(STUDENTS||[]).filter(s=>s.group===(sel&&sel.value||'')).length;
-    el.innerHTML=`将给 <b>${esc(who)}</b> 的 <b>${mem} 名组员每人</b>加「${esc(a.name)}」<b>+${a.v} 分</b>（计入个人积分）`;
+    el.innerHTML=`将给 <b>${esc(who)}</b> 的 <b>${mem} 名组员每人</b>${act}「${esc(a.name)}」<b>${pts} 分</b>（计入个人积分）`;
     return;
   }
   const nos=qaSelectedNos();
-  if(!nos.length){ el.innerHTML=`请在下方勾选学生（可多选），给每人加「${esc(a.name)}」<b>+${a.v} 分</b>`; return; }
+  if(!nos.length){ el.innerHTML=`请在下方勾选学生（可多选），给每人${act}「${esc(a.name)}」<b>${pts} 分</b>`; return; }
   const names=nos.slice(0,4).map(no=>{const s=byNo(no); return s?s.name:(no+'号');}).join('、');
-  el.innerHTML=`将给 <b>${nos.length} 名学生</b>（${esc(names)}${nos.length>4?' 等':''}）每人加「${esc(a.name)}」<b>+${a.v} 分</b>`;
+  el.innerHTML=`将给 <b>${nos.length} 名学生</b>（${esc(names)}${nos.length>4?' 等':''}）每人${act}「${esc(a.name)}」<b>${pts} 分</b>`;
 }
 function doQuickAward(){
   if(!requireTeacher()) return;
@@ -2917,36 +2925,38 @@ function doQuickAward(){
   const type=document.getElementById('qa-type').value;
   if(!a) return toast('请选择奖项',1);
   const d=todayStr(), why='🌟'+a.name, ts=Date.now();
+  const pts=qaSign(a.v)+a.v;            // 正分带 +，负分如 -1
+  const put=(no,op)=>{
+    DB.points[no]=DB.points[no]||[];
+    const rec={d,v:a.v,why,op,ts};
+    if(a.medals) rec.medals=a.medals;   // 扣分项指定归属曜章（可多个）
+    DB.points[no].push(rec);
+  };
   if(type==='group'){
     const target=document.getElementById('qa-target').value;
     if(!target) return toast('请选择小组',1);
     const mem=(STUDENTS||[]).filter(s=>s.group===target).map(s=>s.no);
     if(!mem.length) return toast('该小组暂无成员',1);
     const op=newOpId();
-    mem.forEach(no=>{
-      DB.points[no]=DB.points[no]||[];
-      DB.points[no].push({d,v:a.v,why,op,ts});
-    });
-    markUndo(op,'student','快捷 · 整组'+mem.length+'人 · '+target+' · '+a.name+' +'+a.v+'分',mem.map(no=>({b:'points',k:no})));
+    mem.forEach(no=>put(no,op));
+    markUndo(op,'student','快捷 · 整组'+mem.length+'人 · '+target+' · '+a.name+' '+pts+'分',mem.map(no=>({b:'points',k:no})));
     _qaStuSel.clear();
-    saveAll(); renderStats(); toast(target+' · 全组'+mem.length+'人 · '+a.name+' +'+a.v+'分');
+    saveAll(); renderStats(); toast(target+' · 全组'+mem.length+'人 · '+a.name+' '+pts+'分');
   }else{
     const nos=qaSelectedNos();
     if(!nos.length) return toast('请至少勾选一名学生',1);
     const op=newOpId();
-    nos.forEach(no=>{
-      DB.points[no]=DB.points[no]||[];
-      DB.points[no].push({d,v:a.v,why,op,ts});
-    });
-    markUndo(op,'student','快捷 · '+nos.length+'人 · '+a.name+' +'+a.v+'分',nos.map(no=>({b:'points',k:no})));
+    nos.forEach(no=>put(no,op));
+    markUndo(op,'student','快捷 · '+nos.length+'人 · '+a.name+' '+pts+'分',nos.map(no=>({b:'points',k:no})));
     _qaStuSel.clear();
     saveAll(); renderStats();
+    const verb=a.v>=0?'加':'扣';
     if(nos.length===1){
       const no=nos[0];
-      toast((byNo(no)?byNo(no).name:no+'号')+' · '+a.name+' +'+a.v+'分');
+      toast((byNo(no)?byNo(no).name:no+'号')+' · '+a.name+' '+pts+'分');
     }else{
       const names=nos.slice(0,3).map(no=>byNo(no)?byNo(no).name:no+'号').join('、');
-      toast('已为 '+nos.length+' 名学生（'+names+(nos.length>3?' 等':'')+'）各加「'+a.name+'」+'+a.v+'分');
+      toast('已为 '+nos.length+' 名学生（'+names+(nos.length>3?' 等':'')+'）各'+verb+'「'+a.name+'」'+Math.abs(a.v)+'分');
     }
   }
 }
@@ -4160,25 +4170,25 @@ function sendMessage(){
 
 /* =========================================================
    语文学科 · 星曜章（本周一至今日积分实时评选，每周一 00:00 开启新一期，可手动调整）
-   - 月曜·博学：专注听讲 / 识字能手 / 阅读先锋 + 作业登记加减分（上限 25 人）
+   - 月曜·博学：专注听讲 / 识字能手 / 阅读先锋 + 作业登记加减分 + 上课走神/上课吵闹扣分（上限 25 人）
    - 火曜·尚美：作业优秀 / 书法才艺（上限 10 人）
-   - 日曜·明德：坐姿端正 / 品行礼仪 + 家长留言 / 闪光展示（上限 10 人）
+   - 日曜·明德：坐姿端正 / 品行礼仪 + 家长留言 / 闪光展示 + 上课走神/上课吵闹扣分（上限 10 人）
    - 水曜·创新：积极思考 / 创新比赛（上限 10 人）
-   - 土曜·力行：小组协作 + 全组完成奖励（上限 5 人）
+   - 土曜·力行：小组协作 + 全组完成奖励 + 缺少合作扣分（上限 5 人）
    - 优化大师导入按「单项/评价项目」细分项目归入对应曜章
    ========================================================= */
 const MEDAL_DEFS=[
   {k:'moon', name:'月曜', full:'月曜·博学', emoji:'🌙', quota:25, withRecord:true,
    reasons:['专注听讲','识字能手','阅读先锋'],
-   desc:'专注听讲、识字能手、阅读先锋 + 作业登记加减分'},
+   desc:'专注听讲、识字能手、阅读先锋 + 作业登记加减分 + 上课走神/上课吵闹扣分'},
   {k:'fire', name:'火曜', full:'火曜·尚美', emoji:'🔥', quota:10, withRecord:false,
    reasons:['作业优秀','书法才艺'], desc:'作业优秀、书法才艺'},
   {k:'sun', name:'日曜', full:'日曜·明德', emoji:'☀️', quota:10, withRecord:false,
-   reasons:['坐姿端正','品行礼仪'], desc:'坐姿端正、品行礼仪 + 家长留言、闪光展示'},
+   reasons:['坐姿端正','品行礼仪'], desc:'坐姿端正、品行礼仪 + 家长留言、闪光展示 + 上课走神/上课吵闹扣分'},
   {k:'water', name:'水曜', full:'水曜·创新', emoji:'💧', quota:10, withRecord:false,
    reasons:['积极思考','创新比赛'], desc:'积极思考、创新比赛'},
   {k:'earth', name:'土曜', full:'土曜·力行', emoji:'⛰️', quota:5, withRecord:false,
-   reasons:['小组协作'], desc:'小组协作 + 全组完成奖励'},
+   reasons:['小组协作'], desc:'小组协作 + 全组完成奖励 + 缺少合作扣分'},
 ];
 const MEDAL_BY_KEY={}; MEDAL_DEFS.forEach(d=>MEDAL_BY_KEY[d.k]=d);
 let _medalDraft=null, _medalDraftAuto=null, _medalDraftScores=null, _medalDraftKey='moon', _medalSearch='', _medalDraftWeekKey='', _medalDraftBad={};
@@ -4288,6 +4298,9 @@ function medalScoresForWeek(from,to){
       const v=(+p.v||0);
       if(p.tag===SHINE_TAG || p.tag===MSG_TAG){ row.sun+=v; return; }   // 闪光展示 / 家长留言 → 日曜
       if(p.tag===BONUS_TAG){ row.earth+=v; return; }                   // 全组完成奖励 → 土曜
+      if(Array.isArray(p.medals) && p.medals.length){                  // 快捷扣分项指定归属（可多个曜章）
+        p.medals.forEach(m=>{ if(MEDAL_BY_KEY[m]) row[m]+=v; }); return;
+      }
       if(p.medal && MEDAL_BY_KEY[p.medal]){ row[p.medal]+=v; return; }  // 优化大师细分项目指定曜章
       const mk=medalKeyOfReason(medalPointReason(p));
       if(mk) row[mk]+=v;
