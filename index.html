@@ -950,6 +950,7 @@ function defaultDB(){
     tasksByDate:{},      // tasksByDate[日期] = ["任务A","任务B"] —— 每天独立
     records:{},     // records[date][task][no] = 'done'|'late'|'miss'
     review:{},      // review[date][task][no] = 'fixed' | {aplus:2}
+    stateTs:{},     // stateTs[date][task][no] = {ts,v} 状态登记/复盘写入时刻（积分明细显示具体时间）
     points:{},      // points[no] = [{d,v,why}]
     groupPoints:{}, // groupPoints[group] = [{d,v,why}]
     groupBonus:{},  // groupBonus['date|task|group'] = true（全组完成奖励已发放标记）
@@ -981,7 +982,7 @@ function normalizeDB(d){
   const base = defaultDB();
   if(!d || typeof d!=='object') return base;
   const obj = Object.assign({}, base, d);
-  ['tasksByDate','records','review','points','groupPoints','comments','reviewTasksByDate','taskType','groupBonus','weekMedals'].forEach(k=>{
+  ['tasksByDate','records','review','points','groupPoints','comments','reviewTasksByDate','taskType','groupBonus','weekMedals','stateTs'].forEach(k=>{
     if(!obj[k] || typeof obj[k]!=='object' || Array.isArray(obj[k])) obj[k]={};
   });
   if(!Array.isArray(obj.notices) || !obj.notices.length) obj.notices=base.notices;
@@ -1036,6 +1037,9 @@ function mergeDBLocal(cloud, local){
   mergeCommentsAndMall(out, local);
   /* 留言回收站与展示列表保持互斥，避免跨设备合并时已删除留言复活 */
   reconcileMsgTrash(out);
+  /* 状态写入时刻：补入本机独有条目并补齐缺失（历史按日期 08:00:00） */
+  mergeStateTs(out, local);
+  reconcileStateTimes(out);
   return out;
 }
 /* 评语（按 d|text|author 去重）与商城项目（按 id 去重）合并：把 src 独有条目补入 out */
@@ -1152,6 +1156,9 @@ function mergeCloudIntoLocal(cloud, local){
   mergeCommentsAndMall(out, c);
   /* 留言回收站与展示列表保持互斥，避免跨设备合并时已删除留言复活 */
   reconcileMsgTrash(out);
+  /* 状态写入时刻：补入云端独有条目并补齐缺失（历史按日期 08:00:00） */
+  mergeStateTs(out, c);
+  reconcileStateTimes(out);
   return out;
 }
 const _LOCAL_DB_RAW = (()=>{ try{ return localStorage.getItem(STORE_D); }catch(e){ return null; } })();
@@ -1332,7 +1339,8 @@ async function cloudPull(silent){
       const _fxTemp=purgeTempStudents();
       const _fxShine=reconcileShinePoints(), _fxMsg=reconcileMessagePoints(), _fxBonus=reconcileGroupBonus(), _fxTask=reconcileTaskDefs();
       const _fxQA=reconcileQuickGroupPoints();
-      if(_fxTemp||_fxShine||_fxMsg||_fxBonus||_fxTask||_fxQA){
+      const _fxST=reconcileStateTimes(DB);
+      if(_fxTemp||_fxShine||_fxMsg||_fxBonus||_fxTask||_fxQA||_fxST){
         bumpRev();
         try{
           localStorage.setItem(STORE_D,JSON.stringify(DB));
@@ -1399,6 +1407,7 @@ function setSaveState(text,err){
 }
 function saveAll(){
   bumpRev();   /* 标记本机有新写入：重连时据此判断本机较新，禁止旧云端快照覆盖 */
+  try{ reconcileStateTimes(DB, Date.now()); }catch(e){}   /* 记录状态登记/复盘写入时刻，积分明细显示具体时间 */
   /* 本地存储写入逐项保护：即使某项因配额/隐私模式抛错，也不阻断后续云同步推送 */
   try{ localStorage.setItem(STORE_D, JSON.stringify(DB)); }catch(e){ console.warn('[save] DB',e); }
   try{ localStorage.setItem(STORE_G, JSON.stringify(GROUP_DEF)); }catch(e){}
@@ -1485,6 +1494,7 @@ function doImportLocal(input){
         purgeTempStudents();
         reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs();
         reconcileQuickGroupPoints();
+        reconcileStateTimes(DB);   /* 历史状态时间按日期兜底补齐 */
         saveAll(); renderAll(); toast('数据已导入并同步');
       });
     }catch(e){ toast('导入失败：'+(e.message||'无法解析'),1); }
@@ -1496,7 +1506,7 @@ function restoreBackup(){
   if(!b){ toast('没有找到自动备份',1); return; }
   const at=localStorage.getItem('bdzy-db-backup-at')||'未知时间';
   confirmBox('将恢复到 '+at+' 的自动备份（覆盖当前数据），确定继续？',()=>{
-    try{ DB=normalizeDB(JSON.parse(b)); purgeTempStudents(); reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs(); reconcileQuickGroupPoints(); saveAll(); renderAll(); toast('已从自动备份恢复'); }
+    try{ DB=normalizeDB(JSON.parse(b)); purgeTempStudents(); reconcileShinePoints(); reconcileMessagePoints(); reconcileGroupBonus(); reconcileTaskDefs(); reconcileQuickGroupPoints(); reconcileStateTimes(DB); saveAll(); renderAll(); toast('已从自动备份恢复'); }
     catch(e){ toast('备份损坏，无法恢复',1); }
   });
 }
@@ -1574,6 +1584,85 @@ function reviewPoints(no,since,until){
   }));
   return p;
 }
+/* ---------- 状态记录时间（作业登记/复盘状态写入时刻，供积分明细显示具体时间） ----------
+   stateTs[date][task][no] = {ts,v}：v 为状态值签名，状态变更即刷新时间；
+   历史未记录时刻的按该日期当天 08:00:00 统一补记，确保每条明细都有时间、绝不出现“—”。 */
+function stateSigOf(v){
+  if(v===undefined||v===null||v==='') return '';
+  return typeof v==='object' ? JSON.stringify(v) : String(v);
+}
+function stateTsDefaultOf(d){
+  const ds=String(d||todayStr());
+  const t=new Date(ds+'T08:00:00').getTime();
+  return isNaN(t)?new Date().setHours(8,0,0,0):t;
+}
+function stateTsOf(d,t,no){
+  const x=((DB.stateTs||{})[d]||{})[t];
+  const r=x && x[no];
+  return (r && typeof r.ts==='number' && r.ts>0) ? r.ts : 0;
+}
+/* 对账：补齐缺失时间（历史按日期 08:00:00）、刷新状态变化时间（changeTs 为写入时刻）、清理已清除状态的孤儿时间 */
+function reconcileStateTimes(db, changeTs){
+  db=db||DB;
+  if(!db.stateTs || typeof db.stateTs!=='object' || Array.isArray(db.stateTs)) db.stateTs={};
+  let changed=0;
+  const seen={};
+  const put=(d,t,no,v)=>{
+    const sig=stateSigOf(v); if(!sig) return;
+    const key=d+'\u0001'+t+'\u0001'+no; seen[key]=1;
+    const box=(db.stateTs[d]=db.stateTs[d]||{});
+    const tb=(box[t]=box[t]||{});
+    const cur=tb[no];
+    if(!cur || typeof cur.ts!=='number' || !(cur.ts>0)){
+      tb[no]={ts: changeTs||stateTsDefaultOf(d), v:sig}; changed++;
+    }else if(cur.v!==sig){
+      tb[no]={ts: changeTs||cur.ts, v:sig}; changed++;
+    }
+  };
+  /* 按「复盘优先、否则取登记」的有效状态记录时间（与 taskStatusEntries 完全一致） */
+  const dates=new Set([...Object.keys(db.records||{}),...Object.keys(db.review||{})]);
+  dates.forEach(d=>{
+    const rec=db.records[d]||{}, rev=db.review[d]||{};
+    const tasks=new Set([...Object.keys(rec),...Object.keys(rev)]);
+    tasks.forEach(t=>{
+      const rbox=rec[t]||{}, vbox=rev[t]||{};
+      const nos=new Set([...Object.keys(rbox),...Object.keys(vbox)]);
+      nos.forEach(no=>{
+        let v=vbox[no];
+        if(v===undefined||v==='') v=rbox[no];
+        if(v===undefined||v===''||v===null) return;
+        put(d,t,no,v);
+      });
+    });
+  });
+  Object.keys(db.stateTs).forEach(d=>{
+    const box=db.stateTs[d]||{};
+    Object.keys(box).forEach(t=>{
+      const tb=box[t]||{};
+      Object.keys(tb).forEach(no=>{
+        if(!seen[d+'\u0001'+t+'\u0001'+no]){ delete tb[no]; changed++; }
+      });
+      if(!Object.keys(tb).length) delete box[t];
+    });
+    if(!Object.keys(box).length) delete db.stateTs[d];
+  });
+  return changed;
+}
+/* 跨设备合并 stateTs：只补缺失条目，不覆盖已有（时间先后差异不影响“有具体时间”） */
+function mergeStateTs(out, src){
+  out.stateTs=(out.stateTs&&typeof out.stateTs==='object'&&!Array.isArray(out.stateTs))?out.stateTs:{};
+  Object.keys((src&&src.stateTs)||{}).forEach(d=>{
+    const sb=src.stateTs[d]||{};
+    const ob=(out.stateTs[d]=out.stateTs[d]||{});
+    Object.keys(sb).forEach(t=>{
+      const st=sb[t]||{};
+      const ot=(ob[t]=ob[t]||{});
+      Object.keys(st).forEach(no=>{
+        if(!ot[no] || !(ot[no].ts>0)) ot[no]=st[no];
+      });
+    });
+  });
+}
 /* 同一天同一项目（日期+任务名）只能计一次分：作业登记与作业复盘不重复加分。
    规则：同一天同一任务，复盘侧已标记 → 以复盘为准；复盘没标记 → 取作业登记。
    返回 [{d,t,why,v,src}]，积分求和与积分明细共用，确保两处一致。 */
@@ -1587,12 +1676,12 @@ function taskStatusEntries(no,since,until){
     tasks.forEach(t=>{
       const rv=(rev[t]||{})[no];
       if(rv!==undefined && rv!==''){
-        out.push({d,t,why:reviewStateLabel(rv),v:reviewStateV(rv),src:'review'});
+        out.push({d,t,why:reviewStateLabel(rv),v:reviewStateV(rv),src:'review',ts:stateTsOf(d,t,no)});
         return;
       }
       const rc=(rec[t]||{})[no];
       if(rc===undefined || rc==='') return;
-      out.push({d,t,why:recordStateLabel(rc),v:recordStateV(rc),src:'records'});
+      out.push({d,t,why:recordStateLabel(rc),v:recordStateV(rc),src:'records',ts:stateTsOf(d,t,no)});
     });
   });
   return out;
@@ -3142,8 +3231,12 @@ function pointTimeOf(p){
   return 0;
 }
 function fmtPointTime(ts,d){
-  if(!ts) return '—';
-  const dt=new Date(ts); if(isNaN(dt.getTime())) return '—';
+  let t=(typeof ts==='number' && ts>0)?ts:0;
+  if(!t){
+    /* 兜底：缺失时间戳的历史条目按当天 08:00:00 显示，保证明细每条都有具体时间（不出现“—”） */
+    t=stateTsDefaultOf((d && /^\d{4}-\d{2}-\d{2}$/.test(d))?d:todayStr());
+  }
+  const dt=new Date(t); if(isNaN(dt.getTime())) return '08:00:00';
   const ds=dt.getFullYear()+'-'+pad2(dt.getMonth()+1)+'-'+pad2(dt.getDate());
   const hm=pad2(dt.getHours())+':'+pad2(dt.getMinutes())+':'+pad2(dt.getSeconds());
   return (d && ds!==d) ? (ds.slice(5)+' '+hm) : hm;
@@ -3211,8 +3304,8 @@ function reconcileQuickGroupPoints(){
 }
 function showDetail(no){
   const s=byNo(no), st=statusPoints(no,scoreFrom,scoreTo), mn=manualPointsSince(no,scoreFrom,scoreTo), g=groupScore(s.group,scoreFrom,scoreTo), list=[];
-  taskStatusEntries(no,scoreFrom,scoreTo).forEach(e=>list.push({d:e.d,t:e.t,why:e.why,v:e.v,ts:0}));
-  (DB.points[no]||[]).filter(p=>inPointRange(p.d,scoreFrom,scoreTo)).forEach(p=>list.push({d:p.d,t:pointSourceLabel(p),why:p.why,v:p.v,ts:pointTimeOf(p)}));
+  taskStatusEntries(no,scoreFrom,scoreTo).forEach(e=>list.push({d:e.d,t:e.t,why:e.why,v:e.v,ts:e.ts||stateTsDefaultOf(e.d)}));
+  (DB.points[no]||[]).filter(p=>inPointRange(p.d,scoreFrom,scoreTo)).forEach(p=>list.push({d:p.d,t:pointSourceLabel(p),why:p.why,v:p.v,ts:pointTimeOf(p)||stateTsDefaultOf(p.d)}));
   sortPointListDesc(list);
   const rangeTxt=(scoreFrom||scoreTo)?((scoreFrom||'最早')+' 至 '+(scoreTo||'最新')):'全部日期';
   const total=totalOf(no,scoreFrom,scoreTo);
@@ -4112,8 +4205,8 @@ function pqTabWeek(s,dObj){
 }
 function pqTabDetail(s){
   const list=[];
-  taskStatusEntries(s.no).forEach(e=>list.push({d:e.d,why:e.why+' · '+e.t,v:e.v,ts:0}));
-  (DB.points[s.no]||[]).forEach(p=>list.push({d:p.d,why:p.why+((p.tag===SHINE_TAG||p.tag===MSG_TAG)?'':'（'+pointSourceLabel(p)+'）'),v:p.v,ts:pointTimeOf(p)}));
+  taskStatusEntries(s.no).forEach(e=>list.push({d:e.d,why:e.why+' · '+e.t,v:e.v,ts:e.ts||stateTsDefaultOf(e.d)}));
+  (DB.points[s.no]||[]).forEach(p=>list.push({d:p.d,why:p.why+((p.tag===SHINE_TAG||p.tag===MSG_TAG)?'':'（'+pointSourceLabel(p)+'）'),v:p.v,ts:pointTimeOf(p)||stateTsDefaultOf(p.d)}));
   sortPointListDesc(list);
   return `<div class="card">
     <div style="font-weight:700;margin-bottom:10px">🧾 积分明细（全部记录 ${list.length} 条）</div>
@@ -5106,9 +5199,10 @@ if(applyParentToken()){ /* 已切换为家长身份 */ }
 if(_LOCAL_DB_RAW){
   const _bootTemp=purgeTempStudents();
   const _bootTrash=reconcileMsgTrash();
+  const _bootST=reconcileStateTimes(DB);
 const _bootShine=reconcileShinePoints(), _bootMsg=reconcileMessagePoints(), _bootBonus=reconcileGroupBonus(), _bootTask=reconcileTaskDefs();
   const _bootQA=reconcileQuickGroupPoints();
-  if(_bootTemp||_bootTrash||_bootShine||_bootMsg||_bootBonus||_bootTask||_bootQA){
+  if(_bootTemp||_bootTrash||_bootST||_bootShine||_bootMsg||_bootBonus||_bootTask||_bootQA){
     bumpRev();
     try{ localStorage.setItem(STORE_D, JSON.stringify(DB)); localStorage.setItem(STORE_G, JSON.stringify(GROUP_DEF)); localStorage.setItem(STORE_S, JSON.stringify(STUDENTS)); }catch(e){}
   }
